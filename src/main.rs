@@ -174,6 +174,7 @@ async fn main() {
         .route("/api/ph/list", get(ph::list))
         .route("/api/ph/video", get(ph::video))
         .route("/api/ph/media", get(ph::media))
+        .route("/api/ph/favthumb", get(ph::fav_thumb))
         .route("/api/ph/state", get(ph::state))
         .route("/api/ph/people", get(ph::people))
         .route("/api/ph/cats", get(ph::cats))

@@ -308,6 +308,9 @@ pub async fn list(Query(p): Query<ListQuery>) -> Response {
     let page = p.page.unwrap_or(1).clamp(1, 200);
     let src = p.src.as_deref().unwrap_or("ph");
     if p.kind.as_deref() == Some("favs") {
+        if page == 1 && src != "pb" {
+            import_ph_favs().await;
+        }
         let items = match src {
             "pb" => crate::pb::favs(page),
             "all" | "both" => match (favs(page), crate::pb::favs(page)) {
@@ -318,6 +321,7 @@ pub async fn list(Query(p): Query<ListQuery>) -> Response {
             },
             _ => favs(page),
         };
+        let items = items.map(|v| v.into_iter().map(fav_thumb_local).collect::<Vec<_>>());
         return match items {
             Ok(items) => Json(json!({ "items": items, "page": page, "login": true })).into_response(),
             Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -972,6 +976,158 @@ fn favs(page: u32) -> Result<Vec<Value>, String> {
     let c = fav_db()?.lock().map_err(|e| e.to_string())?;
     favs_in(&c, page)
 }
+
+/// PH-Kacheln aus der Datenbank bekommen ein dauerhaftes Vorschaubild vom eigenen Server
+/// (die Pornhub-Bildlinks sind signiert und laufen nach einem Tag ab).
+fn fav_thumb_local(mut item: Value) -> Value {
+    let is_ph = item["src"].as_str().unwrap_or("ph") == "ph";
+    if let (true, Some(key), Some(o)) = (is_ph, item["key"].as_str().map(str::to_string), item.as_object_mut()) {
+        if valid_key(&key) && !key.contains(':') {
+            o.insert("thumb".into(), json!(format!("/api/ph/favthumb?key={key}")));
+        }
+    }
+    item
+}
+
+fn thumb_dir() -> PathBuf {
+    PathBuf::from(env::var("VPN_DIR").unwrap_or_else(|_| "/vpn".into())).join("phthumbs")
+}
+
+async fn fetch_img(url: &str, referer: &str) -> Option<Vec<u8>> {
+    let u = Url::parse(url).ok().filter(allowed)?;
+    let r = direct().get(u).header(header::REFERER, referer).header(header::ORIGIN, SITE).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let b = r.bytes().await.ok()?;
+    (b.len() > 500).then(|| b.to_vec())
+}
+
+/// Vorschaubild eines gespeicherten PH-Favoriten: erst Datei auf dem Server, sonst gespeicherte Adresse,
+/// sonst frische Adresse von der Videoseite. Das Ergebnis wird dauerhaft gespeichert.
+pub async fn fav_thumb(Query(p): Query<VideoQuery>) -> Response {
+    let Some(key) = p.key.filter(|k| valid_key(k) && !k.contains(':')) else {
+        return err(StatusCode::BAD_REQUEST, "Ungültiger Video-Schlüssel");
+    };
+    let file = thumb_dir().join(format!("{key}.jpg"));
+    let mut bytes = tokio::fs::read(&file).await.ok().filter(|b| b.len() > 500);
+    if bytes.is_none() {
+        let page = format!("{SITE}/view_video.php?viewkey={key}");
+        let stored = cached_item(&key)
+            .or_else(|| {
+                let db = fav_db().ok()?;
+                let c = db.lock().ok()?;
+                let s: String = c.query_row("SELECT item FROM favs WHERE key = ?1", [&key], |r| r.get(0)).ok()?;
+                serde_json::from_str::<Value>(&s).ok()
+            })
+            .and_then(|v| v["thumb"].as_str().map(str::to_string))
+            .filter(|t| t.starts_with("https://"));
+        if let Some(t) = stored {
+            bytes = fetch_img(&t, &page).await;
+        }
+        if bytes.is_none() {
+            if let Ok(r) = direct().get(&page).send().await {
+                if let Ok(html) = r.text().await {
+                    if let Some(t) = flashvars(&html).and_then(|f| f["image_url"].as_str().map(str::to_string)) {
+                        bytes = fetch_img(&t, &page).await;
+                    }
+                }
+            }
+        }
+        match &bytes {
+            Some(b) => {
+                let _ = tokio::fs::create_dir_all(thumb_dir()).await;
+                let _ = tokio::fs::write(&file, b).await;
+            }
+            None => return err(StatusCode::BAD_GATEWAY, "Vorschaubild nicht ladbar"),
+        }
+    }
+    let ct = match bytes.as_deref() {
+        Some(b) if b.starts_with(&[0x89, b'P']) => "image/png",
+        Some(b) if b.starts_with(b"RIFF") => "image/webp",
+        _ => "image/jpeg",
+    };
+    (
+        [(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "public, max-age=604800")],
+        bytes.unwrap_or_default(),
+    )
+        .into_response()
+}
+
+/// Einmalig: die bisherigen Favoriten aus dem Pornhub-Konto (Server-Browser) in die eigene Datenbank übernehmen.
+async fn import_ph_favs() {
+    let marker = PathBuf::from(env::var("VPN_DIR").unwrap_or_else(|_| "/vpn".into())).join("ph_favs_imported");
+    if marker.exists() || !browser::configured() {
+        return;
+    }
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let done = import_ph_favs_run().await;
+    BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    if done {
+        let _ = std::fs::write(marker, b"1");
+    }
+}
+
+async fn import_ph_favs_run() -> bool {
+    let Ok(Some(path)) = my_favs().await else { return false };
+    let mut all: Vec<Value> = Vec::new();
+    for page in 1..=40u64 {
+        let url = format!("{SITE}{path}?page={page}");
+        let Ok(v) = browser::eval_in_page(&url, &format!("{PARSE_JS}{AVA_JS}{LIST_TAIL_JS}")).await else {
+            return false;
+        };
+        if v["ok"].as_bool() != Some(true) {
+            return false;
+        }
+        let cur = v["curPage"].as_u64().unwrap_or(1);
+        let last = v["lastPage"].as_u64().unwrap_or(0);
+        if cur < page || (last > 0 && page > last) {
+            break;
+        }
+        let items = v["items"].as_array().cloned().unwrap_or_default();
+        if items.is_empty() {
+            break;
+        }
+        all.extend(items);
+    }
+    let Ok(db) = fav_db() else { return false };
+    let Ok(c) = db.lock() else { return false };
+    let base = c.query_row("SELECT COALESCE(MIN(ts), ?1) FROM favs", [now_ts()], |r| r.get::<_, i64>(0)).unwrap_or_else(|_| now_ts());
+    for (i, mut it) in all.into_iter().enumerate() {
+        let Some(key) = it["key"].as_str().map(str::to_string) else { continue };
+        if let Some(o) = it.as_object_mut() {
+            o.insert("src".into(), json!("ph"));
+        }
+        let _ = c.execute(
+            "INSERT OR IGNORE INTO favs (key, item, ts) VALUES (?1, ?2, ?3)",
+            params![key, it.to_string(), base - 1 - i as i64],
+        );
+    }
+    true
+}
+
+/// Pfad der eigenen Favoriten (`/users/<ich>/videos/favorites`), einmal gefunden wird er gemerkt.
+async fn my_favs() -> Result<Option<String>, browser::BrowserError> {
+    static FAV: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    if let Some(p) = FAV.lock().unwrap().clone() {
+        return Ok(Some(p));
+    }
+    let v = browser::eval_in_page(&format!("{SITE}/"), ME_JS).await?;
+    let fav = v["fav"].as_str().filter(|f| !f.is_empty()).map(str::to_string);
+    if let Some(f) = &fav {
+        *FAV.lock().unwrap() = Some(f.clone());
+    }
+    Ok(fav)
+}
+
+/// Eigener Favoriten-Link aus dem Benutzermenü (nur eingeloggt vorhanden).
+const ME_JS: &str = r#"(()=>{const a=[...document.querySelectorAll('a[href*="/users/"]')].map(a=>a.getAttribute('href')||'')
+.map(h=>{try{return new URL(h,location.href).pathname}catch{return ''}});
+const fav=a.find(h=>/^\/users\/[^/]+\/videos\/favorites\/?$/.test(h));
+return {ok:true,fav:fav||''}})()"#;
 
 #[cfg(test)]
 mod tests {

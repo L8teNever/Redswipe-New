@@ -576,7 +576,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const grid = $('#grid'), foot = $('#foot'), form = $('form.search'), qIn = $('#q');
-  const px = (u) => /^(data|blob):|^\/api\/my\//.test(u || '') ? u : '/api/ph/media?u=' + encodeURIComponent(u);
+  const px = (u) => /^(data|blob):|^\/api\/(my|ph\/favthumb)/.test(u || '') ? u : '/api/ph/media?u=' + encodeURIComponent(u);
   const isPb = (k) => String(k || '').startsWith('pb:');
   const pbUser = () => upath.startsWith('/pb/'); // Creator-Seite bei PimpBunny (ohne Kategorien und Suche)
   const siteName = () => pbUser() ? 'PimpBunny' : 'Pornhub'; // PimpBunny: kein Konto, also keine Likes/Favoriten/Abos
