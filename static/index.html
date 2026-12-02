@@ -592,6 +592,11 @@
         <span class="txt"><span class="tt">Scan-Overlay</span><span class="st" style="display:block">Rahmen, Skelett und Personen-Infos über dem Bild. Gescannt wird immer im Hintergrund.</span></span>
         <input id="scanSw" class="sw" type="checkbox">
       </label>
+      <label class="item">
+        <span class="lead"><span class="ic" data-ic="volume_up"></span></span>
+        <span class="txt"><span class="tt">Lautstärke-Ausgleich</span><span class="st" style="display:block">Alle Videos etwas leiser und gleich laut, laute Stellen werden automatisch gebremst.</span></span>
+        <input id="loudSw" class="sw" type="checkbox">
+      </label>
       <div class="item">
         <span class="lead"><span class="ic" data-ic="bolt"></span></span>
         <span class="txt"><span class="tt">Jetzt scannen</span><span class="st" style="display:block">Den gerade sichtbaren Beitrag sofort neu scannen, vor allem anderen.</span></span>
@@ -1076,6 +1081,58 @@
     return slide ? slide.querySelector('video') : null;
   }
 
+  // ---------- Lautstärke-Ausgleich: alle Videos leiser und gleichmäßig laut (Web Audio, Kompressor) ----------
+  const LOUD_KEY = 'redswipe_loud';
+  let loudOn = store.get(LOUD_KEY) !== '0';
+  let actx = null, trimG = null, compN = null;
+  function applyLoud() {
+    if (!actx) return;
+    const t = actx.currentTime;
+    trimG.gain.setTargetAtTime(loudOn ? 0.4 : 1, t, 0.05);
+    compN.threshold.value = loudOn ? -28 : 0;
+    compN.knee.value = loudOn ? 12 : 0;
+    compN.ratio.value = loudOn ? 10 : 1;
+    compN.attack.value = 0.003;
+    compN.release.value = 0.25;
+  }
+  function audioCtx() {
+    if (actx) return actx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      actx = new AC();
+      trimG = actx.createGain();
+      compN = actx.createDynamicsCompressor();
+      trimG.connect(compN);
+      compN.connect(actx.destination);
+      applyLoud();
+    } catch { actx = null; }
+    return actx;
+  }
+  // Nur einhängen, wenn der Kontext läuft; sonst bliebe das Element stumm.
+  function routeAudio(m) {
+    if (!m || m._wa || !actx || actx.state !== 'running') return;
+    try { m._wa = actx.createMediaElementSource(m); m._wa.connect(trimG); } catch { /* bleibt normal */ }
+  }
+  function routeAll() {
+    document.querySelectorAll('video').forEach((v) => {
+      const st = v._rs;
+      if (st && st.cands.length === 0) routeAudio(v);
+      if (st && st.audio) routeAudio(st.audio);
+    });
+  }
+  function unlockAudio() {
+    const c = audioCtx();
+    if (!c) return;
+    if (c.state === 'running') routeAll();
+    else c.resume().then(routeAll).catch(() => {});
+  }
+  ['pointerdown', 'touchend', 'keydown'].forEach((e) => document.addEventListener(e, unlockAudio, { capture: true, passive: true }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && actx && actx.state !== 'running') actx.resume().catch(() => {}); });
+  const loudSw = $('#loudSw');
+  loudSw.checked = loudOn;
+  loudSw.addEventListener('change', () => { loudOn = loudSw.checked; store.set(LOUD_KEY, loudOn ? '1' : '0'); applyLoud(); });
+
   // ---------- Audio (Reddit-Videos haben den Ton in einer eigenen Datei) ----------
   function ensureAudio(v) {
     const st = v._rs;
@@ -1083,6 +1140,7 @@
     const a = new Audio();
     a.preload = 'auto';
     a.muted = !soundOn;
+    routeAudio(a);
     let i = 0;
     const next = () => {
       if (i < st.cands.length) {
@@ -1786,6 +1844,7 @@
       if (m.poster) v.poster = m.poster;
       v.src = m.url;
       v._rs = { cands: m.audio || [], audio: null, noAudio: false, sec, index, icon: null };
+      if (!(m.audio && m.audio.length)) routeAudio(v);
       v.muted = m.audio && m.audio.length > 0 ? true : !soundOn;
 
       // Lade-Indikator, bis das Video gepuffert ist
@@ -1841,6 +1900,7 @@
         v.preload = 'auto';
         if (m.poster) v.poster = m.poster;
         v._rs = { cands: [], audio: null, noAudio: true, sec, index, icon: null };
+        routeAudio(v);
         const pi = el('div', 'pauseicon glass');
         pi.appendChild(icon('pause'));
         v._rs.icon = pi;
