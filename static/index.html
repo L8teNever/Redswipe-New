@@ -597,6 +597,11 @@
         <span class="txt"><span class="tt">Lautstärke-Ausgleich</span><span class="st" style="display:block">Alle Videos etwas leiser und gleich laut, laute Stellen werden automatisch gebremst.</span></span>
         <input id="loudSw" class="sw" type="checkbox">
       </label>
+      <div class="range" id="volRange">
+        Leiser
+        <input id="volSl" type="range" min="5" max="100" step="5" style="flex:1;min-width:120px;accent-color:var(--primary,#ff4500)" aria-label="Gesamtlautstärke der Videos">
+        <span id="volVal" style="min-width:38px;text-align:right">50 %</span>
+      </div>
       <div class="item">
         <span class="lead"><span class="ic" data-ic="bolt"></span></span>
         <span class="txt"><span class="tt">Jetzt scannen</span><span class="st" style="display:block">Den gerade sichtbaren Beitrag sofort neu scannen, vor allem anderen.</span></span>
@@ -1084,7 +1089,8 @@
   // ---------- Lautstärke-Ausgleich: alle Videos leiser und gleichmäßig laut (Web Audio, Kompressor) ----------
   const LOUD_KEY = 'redswipe_loud';
   let loudOn = store.get(LOUD_KEY) !== '0';
-  let actx = null, trimG = null, compN = null;
+  let volLvl = Math.min(1, Math.max(0.05, parseFloat(store.get('redswipe_vol')) || 0.5));
+  let actx = null, trimG = null, compN = null, outG = null;
   function applyLoud() {
     if (!actx) return;
     const t = actx.currentTime;
@@ -1094,6 +1100,7 @@
     compN.ratio.value = loudOn ? 10 : 1;
     compN.attack.value = 0.003;
     compN.release.value = 0.25;
+    outG.gain.setTargetAtTime(volLvl, t, 0.05);
   }
   function audioCtx() {
     if (actx) return actx;
@@ -1104,7 +1111,9 @@
       trimG = actx.createGain();
       compN = actx.createDynamicsCompressor();
       trimG.connect(compN);
-      compN.connect(actx.destination);
+      outG = actx.createGain();
+      compN.connect(outG);
+      outG.connect(actx.destination);
       applyLoud();
     } catch { actx = null; }
     return actx;
@@ -1131,6 +1140,9 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && actx && actx.state !== 'running') actx.resume().catch(() => {}); });
   const loudSw = $('#loudSw');
   loudSw.checked = loudOn;
+  const volSl = $('#volSl'), volVal = $('#volVal');
+  volSl.value = Math.round(volLvl * 100); volVal.textContent = volSl.value + ' %';
+  volSl.addEventListener('input', () => { volLvl = volSl.value / 100; volVal.textContent = volSl.value + ' %'; store.set('redswipe_vol', String(volLvl)); applyLoud(); });
   loudSw.addEventListener('change', () => { loudOn = loudSw.checked; store.set(LOUD_KEY, loudOn ? '1' : '0'); applyLoud(); });
 
   // ---------- Audio (Reddit-Videos haben den Ton in einer eigenen Datei) ----------
