@@ -367,21 +367,35 @@ async fn fetch_listing_cookie(st: &AppState, url: &str) -> Result<(Vec<Post>, Op
 
 /// Eingebettete RedGIFs-Clips ohne Reddit-Vorschau direkt per RedGIFs-API als echtes MP4 auflösen.
 async fn resolve_redgifs_embeds(st: &AppState, posts: &mut [Post]) {
-    for post in posts.iter_mut() {
-        for m in post.media.iter_mut() {
+    let mut todo: Vec<(usize, usize, String)> = Vec::new();
+    for (pi, post) in posts.iter().enumerate() {
+        for (mi, m) in post.media.iter().enumerate() {
             if m.kind == "embed" {
                 if let Some(id) = m.url.strip_prefix("https://www.redgifs.com/ifr/") {
-                    if let Ok((video_url, dims)) = redgifs::fetch_clip(st, id).await {
-                        m.kind = "video";
-                        m.src = video_url.clone();
-                        m.url = proxy(&video_url);
-                        m.poster = dims["poster"].as_str().or_else(|| dims["thumbnail"].as_str()).map(proxy);
-                        m.width = dims["width"].as_i64();
-                        m.height = dims["height"].as_i64();
-                        m.audio = Vec::new();
-                    }
+                    todo.push((pi, mi, id.to_string()));
                 }
             }
+        }
+    }
+    let results = futures_util::future::join_all(todo.iter().map(|(_, _, id)| redgifs::fetch_clip(st, id))).await;
+    for ((pi, mi, _), res) in todo.into_iter().zip(results) {
+        let m = &mut posts[pi].media[mi];
+        match res {
+            Ok((video_url, dims)) => {
+                m.kind = "video";
+                m.src = video_url.clone();
+                m.url = proxy(&video_url);
+                m.poster = dims["poster"].as_str().or_else(|| dims["thumbnail"].as_str()).map(proxy).or_else(|| m.poster.take());
+                m.width = dims["width"].as_i64();
+                m.height = dims["height"].as_i64();
+                m.audio = Vec::new();
+            }
+            // RedGIFs antwortet nicht: wenigstens die stumme Reddit-Vorschau zeigen
+            Err(_) if !m.src.is_empty() => {
+                m.kind = "video";
+                m.url = proxy(&m.src);
+            }
+            Err(_) => {}
         }
     }
 }
@@ -639,13 +653,19 @@ fn extract_media(d: &Value) -> Vec<Media> {
         let mp4 = &url[..url.len() - ".gifv".len()];
         let poster = extract_poster(d);
         out.push(video(&format!("{mp4}.mp4"), Vec::new(), &Value::Null, poster));
+    } else if let Some(id) = redgifs_id(url) {
+        // RedGIFs-Link: Reddits Vorschau ist stumm, deshalb später den echten Clip (mit Ton) laden.
+        // Die stumme Vorschau bleibt nur als Rückfall in `src`, falls RedGIFs nicht antwortet.
+        let mut e = embed(&format!("https://www.redgifs.com/ifr/{id}"));
+        if let Some(fb) = d["preview"]["reddit_video_preview"]["fallback_url"].as_str() {
+            e.src = fb.replace("&amp;", "&");
+            e.poster = extract_poster(d);
+        }
+        out.push(e);
     } else if let Some(fb) = d["preview"]["reddit_video_preview"]["fallback_url"].as_str() {
         // Animierte Beiträge (RedGIFs, Giphy, …): Reddit hostet eine stumme MP4-Vorschau.
         let poster = extract_poster(d);
         out.push(video(fb, Vec::new(), &d["preview"]["reddit_video_preview"], poster));
-    } else if let Some(id) = redgifs_id(url) {
-        // Ohne Vorschau: RedGIFs-Player einbetten, wie das Addon es mit dem iframe macht.
-        out.push(embed(&format!("https://www.redgifs.com/ifr/{id}")));
     } else if d["post_hint"].as_str() == Some("image") {
         let src = &d["preview"]["images"][0]["source"];
         if let Some(u) = src["url"].as_str() {
@@ -752,7 +772,12 @@ mod tests {
 
         let rg_prev = json!({ "id": "r2", "url": "https://www.redgifs.com/watch/x",
             "preview": { "reddit_video_preview": { "fallback_url": "https://v.redd.it/q/DASH_720.mp4", "width": 1, "height": 2 } } });
-        assert_eq!(to_post(&rg_prev).unwrap().media[0].kind, "video");
+        // Reddits Vorschau ist stumm: erst den echten Clip holen, die Vorschau bleibt nur Rückfall
+        let p = to_post(&rg_prev).unwrap();
+        let m = &p.media[0];
+        assert_eq!(m.kind, "embed");
+        assert_eq!(m.url, "https://www.redgifs.com/ifr/x");
+        assert_eq!(m.src, "https://v.redd.it/q/DASH_720.mp4");
 
         let xp = json!({ "id": "x", "url": "https://www.reddit.com/r/a/comments/1/",
             "crosspost_parent_list": [ { "id": "o", "url": "https://i.redd.it/o.png" } ] });
