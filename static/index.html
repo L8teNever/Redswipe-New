@@ -1146,7 +1146,8 @@
       if (st && st.audio) routeAudio(st.audio, v);
     });
   }
-  // Messen: nur laufende Videos, stille Stellen zählen nicht. Pegel wird geglättet, Verstärkung begrenzt (-12 bis +18 dB).
+  // Messen: nur laufende Videos, stille Stellen zählen nicht. Der Pegel wird laufend nachgeführt, auch innerhalb eines Videos:
+  // wird es plötzlich laut, sinkt die Verstärkung schnell, wird es leiser, steigt sie langsam wieder (-12 bis +18 dB).
   setInterval(() => {
     if (!actx || actx.state !== 'running') return;
     for (let i = routed.length - 1; i >= 0; i--) {
@@ -1159,11 +1160,13 @@
       const pw = sum / r.buf.length;
       if (pw < 1e-5) continue;           // praktisch still (unter ca. -50 dB)
       r.n++;
-      r.est = r.n <= 6 ? r.est + (pw - r.est) / r.n : r.est * 0.92 + pw * 0.08;
+      if (r.n <= 3) r.est = r.n === 1 ? pw : r.est + (pw - r.est) * 0.5;
+      else r.est += (pw - r.est) * (pw > r.est ? 0.6 : 0.12);   // lauter: schnell folgen, leiser: langsam
       const g = Math.min(8, Math.max(0.25, NORM_RMS / Math.sqrt(r.est)));
-      r.norm.gain.setTargetAtTime(g, actx.currentTime, r.n <= 6 ? 0.08 : 0.3);
+      const cur = r.norm.gain.value;
+      r.norm.gain.setTargetAtTime(g, actx.currentTime, r.n <= 3 ? 0.05 : (g < cur ? 0.04 : 0.35));
     }
-  }, 120);
+  }, 60);
   function unlockAudio() {
     const c = audioCtx();
     if (!c) return;
