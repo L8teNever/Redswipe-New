@@ -597,7 +597,7 @@
       </label>
       <label class="item">
         <span class="lead"><span class="ic" data-ic="volume_up"></span></span>
-        <span class="txt"><span class="tt">Lautstärke-Ausgleich</span><span class="st" style="display:block">Alle Videos etwas leiser und gleich laut, laute Stellen werden automatisch gebremst.</span></span>
+        <span class="txt"><span class="tt">Lautstärke-Ausgleich</span><span class="st" style="display:block">Misst jedes Video: leise Videos werden lauter, laute leiser, so klingen alle gleich laut.</span></span>
         <input id="loudSw" class="sw" type="checkbox">
       </label>
       <div class="range" id="volRange">
@@ -1089,21 +1089,24 @@
     return slide ? slide.querySelector('video') : null;
   }
 
-  // ---------- Lautstärke-Ausgleich: alle Videos leiser und gleichmäßig laut (Web Audio, Kompressor) ----------
+  // ---------- Lautstärke-Ausgleich: jedes Video wird gemessen und auf dieselbe Lautstärke gebracht (Web Audio) ----------
+  // Leise Videos werden angehoben, laute abgesenkt; ein Limiter fängt Spitzen ab. Der Regler darunter setzt die Gesamtlautstärke.
   const LOUD_KEY = 'redswipe_loud';
+  const NORM_RMS = 0.1;                 // Ziel: etwa -20 dBFS Effektivpegel vor dem Gesamtregler
   let loudOn = store.get(LOUD_KEY) !== '0';
   let volLvl = Math.min(1, Math.max(0.05, parseFloat(store.get('redswipe_vol')) || 0.5));
-  let actx = null, trimG = null, compN = null, outG = null;
+  let actx = null, busG = null, compN = null, outG = null;
+  const routed = [];                     // { el, owner, norm, an, buf, est, n }
   function applyLoud() {
     if (!actx) return;
     const t = actx.currentTime;
-    trimG.gain.setTargetAtTime(loudOn ? 0.4 : 1, t, 0.05);
-    compN.threshold.value = loudOn ? -28 : 0;
-    compN.knee.value = loudOn ? 12 : 0;
-    compN.ratio.value = loudOn ? 10 : 1;
+    compN.threshold.value = loudOn ? -10 : 0;
+    compN.knee.value = loudOn ? 6 : 0;
+    compN.ratio.value = loudOn ? 20 : 1;
     compN.attack.value = 0.003;
-    compN.release.value = 0.25;
+    compN.release.value = 0.2;
     outG.gain.setTargetAtTime(volLvl, t, 0.05);
+    if (!loudOn) routed.forEach((r) => r.norm.gain.setTargetAtTime(1, t, 0.1));
   }
   function audioCtx() {
     if (actx) return actx;
@@ -1111,10 +1114,10 @@
     if (!AC) return null;
     try {
       actx = new AC();
-      trimG = actx.createGain();
+      busG = actx.createGain();
       compN = actx.createDynamicsCompressor();
-      trimG.connect(compN);
       outG = actx.createGain();
+      busG.connect(compN);
       compN.connect(outG);
       outG.connect(actx.destination);
       applyLoud();
@@ -1122,17 +1125,45 @@
     return actx;
   }
   // Nur einhängen, wenn der Kontext läuft; sonst bliebe das Element stumm.
-  function routeAudio(m) {
+  function routeAudio(m, owner) {
     if (!m || m._wa || !actx || actx.state !== 'running') return;
-    try { m._wa = actx.createMediaElementSource(m); m._wa.connect(trimG); } catch { /* bleibt normal */ }
+    try {
+      const src = actx.createMediaElementSource(m);
+      const norm = actx.createGain();
+      const an = actx.createAnalyser();
+      an.fftSize = 2048;
+      src.connect(norm);
+      norm.connect(an);
+      norm.connect(busG);
+      m._wa = src;
+      routed.push({ el: m, owner: owner || m, norm, an, buf: new Float32Array(an.fftSize), est: 0, n: 0 });
+    } catch { /* bleibt normal */ }
   }
   function routeAll() {
     document.querySelectorAll('video').forEach((v) => {
       const st = v._rs;
-      if (st && st.cands.length === 0) routeAudio(v);
-      if (st && st.audio) routeAudio(st.audio);
+      if (st && st.cands.length === 0) routeAudio(v, v);
+      if (st && st.audio) routeAudio(st.audio, v);
     });
   }
+  // Messen: nur laufende Videos, stille Stellen zählen nicht. Pegel wird geglättet, Verstärkung begrenzt (-12 bis +18 dB).
+  setInterval(() => {
+    if (!actx || actx.state !== 'running') return;
+    for (let i = routed.length - 1; i >= 0; i--) {
+      const r = routed[i];
+      if (!r.owner.isConnected) { try { r.norm.disconnect(); r.an.disconnect(); } catch {} routed.splice(i, 1); continue; }
+      if (!loudOn || r.el.paused || r.el.muted) continue;
+      r.an.getFloatTimeDomainData(r.buf);
+      let sum = 0;
+      for (let k = 0; k < r.buf.length; k++) sum += r.buf[k] * r.buf[k];
+      const pw = sum / r.buf.length;
+      if (pw < 1e-5) continue;           // praktisch still (unter ca. -50 dB)
+      r.n++;
+      r.est = r.n <= 6 ? r.est + (pw - r.est) / r.n : r.est * 0.92 + pw * 0.08;
+      const g = Math.min(8, Math.max(0.25, NORM_RMS / Math.sqrt(r.est)));
+      r.norm.gain.setTargetAtTime(g, actx.currentTime, r.n <= 6 ? 0.08 : 0.3);
+    }
+  }, 120);
   function unlockAudio() {
     const c = audioCtx();
     if (!c) return;
@@ -1155,7 +1186,7 @@
     const a = new Audio();
     a.preload = 'auto';
     a.muted = !soundOn;
-    routeAudio(a);
+    routeAudio(a, v);
     let i = 0;
     const next = () => {
       if (i < st.cands.length) {
@@ -1885,7 +1916,7 @@
       if (m.poster) v.poster = m.poster;
       v.src = m.url;
       v._rs = { cands: m.audio || [], audio: null, noAudio: false, sec, index, icon: null };
-      if (!(m.audio && m.audio.length)) routeAudio(v);
+      if (!(m.audio && m.audio.length)) routeAudio(v, v);
       v.muted = m.audio && m.audio.length > 0 ? true : !soundOn;
 
       // Lade-Indikator, bis das Video gepuffert ist
@@ -1942,7 +1973,7 @@
         v.preload = 'auto';
         if (m.poster) v.poster = m.poster;
         v._rs = { cands: [], audio: null, noAudio: true, sec, index, icon: null };
-        routeAudio(v);
+        routeAudio(v, v);
         const pi = el('div', 'pauseicon glass');
         pi.appendChild(icon('pause'));
         v._rs.icon = pi;
