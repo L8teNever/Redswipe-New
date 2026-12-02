@@ -132,6 +132,9 @@
   .rail { position: absolute; right: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 5; display: flex; flex-direction: column; gap: 10px; }
   .rail .ib { width: 52px; height: 52px; border-radius: 26px; }
   .rail .ib:active { border-radius: 16px; }
+  .rail .sound.noaud { position: relative; margin-bottom: 10px; }
+  .rail .sound.noaud .ic { opacity: .4; }
+  .rail .sound.noaud::after { content: 'kein Ton'; position: absolute; left: 50%; bottom: -13px; transform: translateX(-50%); font-size: 9px; line-height: 1; white-space: nowrap; color: #fff; text-shadow: 0 1px 3px #000; opacity: 1; }
   .rail .up.on { background: var(--pc); color: var(--on-pc); border-color: transparent; }
   .rail .down.on { background: var(--tc); color: var(--on-tc); border-color: transparent; }
   .rail .follow.on { background: var(--ok); color: #00391b; border-color: transparent; }
@@ -1190,7 +1193,28 @@
       const v = activeVideo(sec);
       if (soundOn && v && v._rs.audio && !v.paused) v._rs.audio.play().catch(() => {});
     });
-    document.querySelectorAll('.sound').forEach((b) => { setIc(b, soundOn ? 'volume_up' : 'volume_off'); b.classList.toggle('on', soundOn); });
+    document.querySelectorAll('.post').forEach((sec) => updateSoundBtn(sec));
+  }
+
+  // Hat das Video überhaupt Ton? true / false / null (noch unbekannt). Gibt true zurück, wenn sich etwas geändert hat.
+  function probeAudio(v) {
+    const st = v._rs;
+    if (!st || st.hasAudio === true) return false;
+    let r = null;
+    if (st.cands.length > 0) {
+      if (st.noAudio) r = false;
+      else if (st.audio && st.audio.readyState > 0) r = true;
+    } else if (typeof v.mozHasAudio === 'boolean') {
+      r = v.mozHasAudio;
+    } else if (v.audioTracks && typeof v.audioTracks.length === 'number') {
+      r = v.audioTracks.length > 0;
+    } else if (typeof v.webkitAudioDecodedByteCount === 'number') {
+      if (v.webkitAudioDecodedByteCount > 0) r = true;
+      else if (v.currentTime > 1.5) r = false;
+    }
+    if (r === null || r === st.hasAudio) return false;
+    st.hasAudio = r;
+    return true;
   }
 
   function updateSoundBtn(sec) {
@@ -1198,10 +1222,15 @@
     if (!btn) return;
     const v = activeVideo(sec);
     if (!v) { btn.hidden = true; return; }
-    const st = v._rs;
-    btn.hidden = st.cands.length > 0 && st.noAudio;
-    setIc(btn, soundOn ? 'volume_up' : 'volume_off');
-    btn.classList.toggle('on', soundOn);
+    probeAudio(v);
+    const no = v._rs.hasAudio === false;
+    btn.hidden = false;
+    btn.classList.toggle('noaud', no);
+    const t = no ? 'Dieses Video hat keinen Ton' : (soundOn ? 'Ton ist an' : 'Ton ist aus');
+    btn.title = t;
+    btn.setAttribute('aria-label', t);
+    setIc(btn, soundOn && !no ? 'volume_up' : 'volume_off');
+    btn.classList.toggle('on', soundOn && !no);
   }
 
   function updatePreload(sec) {
@@ -1875,6 +1904,7 @@
       v.ontimeupdate = () => {
         const a = v._rs.audio;
         if (a && Math.abs(a.currentTime - v.currentTime) > 0.3) a.currentTime = v.currentTime;
+        if (v._rs.hasAudio !== true && probeAudio(v) && activeVideo(sec) === v) updateSoundBtn(sec);
         if (sec._bar && v.duration && isFinite(v.duration) && activeVideo(sec) === v) {
           sec._bar.style.width = (v.currentTime / v.duration * 100) + '%';
         }
@@ -2238,8 +2268,10 @@
         e.stopPropagation();
         soundOn = !soundOn;
         applySound();
+        if (sb.classList.contains('noaud')) toast('Dieses Video hat keinen Ton');
       });
-      rail.appendChild(sb);
+      const dn = rail.querySelector('.down');
+      if (dn) dn.after(sb); else rail.appendChild(sb);
       sec._sound = sb;
     }
     sec.appendChild(rail);
