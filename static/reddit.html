@@ -137,6 +137,7 @@
   .mg.n6 { grid-template-rows: repeat(3, 1fr); }
   .mg.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .mg.n1 .mc img { object-fit: contain; }
+  .mg.fast .mc img { transition: opacity .1s; }
   @media (orientation: landscape) { .mg.n6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; } }
   .mc { position: relative; overflow: hidden; background: #111; border-radius: 6px; cursor: pointer; min-height: 0; min-width: 0; }
   .mc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s; }
@@ -200,7 +201,7 @@
   <div class="mt">
     <button class="ib" id="mX" type="button" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
     <div class="chips" id="mN"></div><div class="chips" id="mS"></div><div class="chips" id="mT"></div>
-    <button class="chip" id="mFit" type="button">Ganz</button><button class="chip" id="mP" type="button">Pause</button>
+    <button class="chip" id="mFit" type="button">Ganz</button><button class="chip" id="mP" type="button">Pause</button><button class="chip" id="mSeenClr" type="button" title="Gezeigte Bilder vergessen, alles darf wieder kommen">Gesehene zurücksetzen</button>
   </div>
   <div class="mg" id="mG"></div>
   <div id="ml" hidden>
@@ -519,6 +520,15 @@
   let mN = [1, 4, 6, 0].includes(+store.get('rd-mn', '4')) ? +store.get('rd-mn', '4') : 4, mSec = +store.get('rd-ms', '5') || 5, mFit = store.get('rd-mfit', '0') === '1';
   let mPaused = false, mTimer = 0, mUsed = new Set(), mItems = [], mLast = -1;
   const GAP = 3;
+  // Gezeigte Bilder merken (dauerhaft, als kurze Prüfsumme der Adresse), damit sie nicht wiederkommen
+  const hh = (u) => { let h = 2166136261; for (let i = 0; i < u.length; i++) { h ^= u.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+  let mSeen; try { mSeen = new Set(JSON.parse(store.get('rd-mseen', '[]'))); } catch { mSeen = new Set(); }
+  let mSeenT = 0;
+  function mSeenSave() {
+    clearTimeout(mSeenT);
+    mSeenT = setTimeout(() => { let a = [...mSeen]; if (a.length > 20000) { a = a.slice(-20000); mSeen = new Set(a); } store.set('rd-mseen', JSON.stringify(a)); }, 1500);
+  }
+  function mSeenAdd(u) { const k = hh(u); if (!mSeen.has(k)) { mSeen.add(k); mSeenSave(); } }
   // Größe der Bilder im dynamischen Modus = Zielhöhe einer Reihe in px
   let mSize = [160, 260, 400].includes(+store.get('rd-md', '260')) ? +store.get('rd-md', '260') : 260;
   let mReady = [], mLoading = 0, mGen = 0, mFail = 0, mLock = false, mSkip = 0, mNeed = true, mStarted = false, mMoreP = false;
@@ -526,14 +536,16 @@
   const asp = (x) => Math.min(3, Math.max(0.35, x.a || 1));
   const mPool = () => posts.flatMap((p) => p.media.map((m, i) => ({ id: p.id + ':' + i, url: m.url, a: m.width && m.height ? m.width / m.height : 0, sub: p.subreddit, title: p.title, link: p.permalink })));
   const mShownItems = () => (mN ? [...mG.children].map((c) => c._x).filter(Boolean) : mItems);
-  function mLockFor(ms = 900) { mLock = true; setTimeout(() => { mLock = false; }, ms); }
+  function mLockFor(ms = Math.min(900, mSec * 800)) { mLock = true; setTimeout(() => { mLock = false; }, ms); }
 
   // Nächstes noch nicht gezeigtes Bild (nie doppelt, auch nicht über verschiedene Beiträge mit gleicher Adresse)
   function mNext() {
-    let c = mPool().filter((x) => !mUsed.has(x.url));
+    let c = mPool().filter((x) => !mUsed.has(x.url) && !mSeen.has(hh(x.url)));
     if (c.length < 30 && !done && !mMoreP) { mMoreP = true; Promise.resolve(more()).finally(() => { mMoreP = false; mFill(); }); }
     if (!c.length) {
+      // Alles schon gezeigt: von vorn anfangen (nur die gerade sichtbaren Bilder bleiben als gesehen)
       mUsed = new Set([...mShownItems(), ...mReady].map((x) => x.url).concat([...mInfl]));
+      mSeen = new Set([...mUsed].map(hh)); mSeenSave();
       c = mPool().filter((x) => !mUsed.has(x.url));
     }
     if (!c.length) return null;
@@ -542,7 +554,7 @@
   // Bilder im Hintergrund laden (bis zu 6 gleichzeitig), damit Wechsel sofort und mit bekannter Größe passieren
   function mFill() {
     if (mo.hidden) return; const gen = mGen;
-    const keep = mN ? mN + 3 : 14;
+    const keep = mN ? mN + 3 + (mSec < 1 ? 8 : 0) : 14;
     while (mLoading < 6 && mFail < 40 && (mNeed || mReady.length + mLoading < keep)) {
       const x = mNext(); if (!x) break;
       mLoading++; mInfl.add(x.url);
@@ -567,7 +579,7 @@
   }
   // Fertig geladenes Bild in eine Kachel setzen, das alte blendet weich aus
   function mPut(cell, x) {
-    const im = x.img; im.dataset.id = x.id; im.alt = ''; cell._x = x;
+    const im = x.img; im.dataset.id = x.id; im.alt = ''; cell._x = x; mSeenAdd(x.url);
     [...cell.querySelectorAll('img')].forEach((o) => { o.classList.remove('on'); setTimeout(() => o.remove(), 1000); });
     cell.append(im); void im.offsetWidth; im.classList.add('on');
   }
@@ -642,7 +654,7 @@
   }
   function mBuild() {
     mGen++; mLoading = 0; mFail = 0; mSkip = 0; mReady = []; mInfl.clear(); mUsed.clear(); mItems = []; mShown = new Set(); mLast = -1; mNeed = true; mStarted = false; mLock = false;
-    mG.className = 'mg ' + (mN ? 'n' + mN : 'dyn'); mG.replaceChildren();
+    mG.className = 'mg ' + (mN ? 'n' + mN : 'dyn') + (mSec < 1 ? ' fast' : ''); mG.replaceChildren();
     if (mN) for (let i = 0; i < mN; i++) {
       const c = el('div', 'mc' + (mFit ? ' fit' : ''));
       c.onclick = () => { if (c._x && Date.now() - mSwiped > 400) mOpenBig(c._x, c); };
@@ -712,7 +724,7 @@
   function mUi() {
     $('#mN').replaceChildren(...[[1, '1 Bild'], [4, '4 Felder'], [6, '6 Felder'], [0, 'Dynamisch']].map(([n, l]) => { const b = el('button', 'chip' + (mN === n ? ' on' : ''), l); b.type = 'button'; b.onclick = () => { mN = n; store.set('rd-mn', n); mUi(); mBuild(); mTick(); }; return b; }));
     $('#mS').hidden = !!mN; $('#mS').replaceChildren(...[[160, 'Klein'], [260, 'Mittel'], [400, 'Groß']].map(([n, l]) => { const b = el('button', 'chip' + (mSize === n ? ' on' : ''), l); b.type = 'button'; b.onclick = () => { mSize = n; store.set('rd-md', n); mUi(); dynLayout(); }; return b; }));
-    $('#mT').replaceChildren(...[3, 5, 10, 20].map((n) => { const b = el('button', 'chip' + (mSec === n ? ' on' : ''), n + ' s'); b.type = 'button'; b.onclick = () => { mSec = n; store.set('rd-ms', n); mUi(); mTick(); }; return b; }));
+    $('#mT').replaceChildren(...[0.3, 0.5, 1, 3, 5, 10, 20].map((n) => { const b = el('button', 'chip' + (mSec === n ? ' on' : ''), String(n).replace('.', ',') + ' s'); b.type = 'button'; b.onclick = () => { mSec = n; store.set('rd-ms', n); mG.classList.toggle('fast', mSec < 1); mUi(); mTick(); }; return b; }));
     $('#mFit').hidden = !mN || mN === 1; $('#mFit').classList.toggle('on', mFit); $('#mFit').textContent = mFit ? 'Ganz' : 'Füllen'; $('#mP').textContent = mPaused ? 'Weiter' : 'Pause'; $('#mP').classList.toggle('on', mPaused);
   }
   function mOpen() {
@@ -740,6 +752,7 @@
   $('#mosBtn').onclick = mOpen; $('#mX').onclick = () => mClose();
   $('#mFit').onclick = () => { mFit = !mFit; store.set('rd-mfit', mFit ? '1' : '0'); [...mG.children].forEach((c) => c.classList.toggle('fit', mFit)); mUi(); };
   $('#mP').onclick = () => { mPaused = !mPaused; mUi(); };
+  $('#mSeenClr').onclick = () => { mSeen = new Set(); store.set('rd-mseen', '[]'); mUsed = new Set([...mShownItems(), ...mReady].map((x) => x.url).concat([...mInfl])); $('#mSeenClr').textContent = 'Zurückgesetzt ✓'; setTimeout(() => { $('#mSeenClr').textContent = 'Gesehene zurücksetzen'; }, 1500); };
   addEventListener('keydown', (e) => { if (mo.hidden) return; if (e.key === 'Escape') { if (!ml.hidden) mCloseBig(); else mClose(); } else if (e.key === ' ') { e.preventDefault(); $('#mP').click(); } });
 
   $('#histClr').onclick = () => { if (confirm('Verlauf wirklich leeren?')) { store.set('rd-hist', '[]'); reload(); } };
