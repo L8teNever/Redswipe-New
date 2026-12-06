@@ -135,6 +135,8 @@
   .mt .chip { height: 32px; padding: 0 12px; }
   .mg { flex: 1; min-height: 0; display: grid; gap: 3px; padding: 0 3px calc(3px + env(safe-area-inset-bottom)); grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, 1fr); }
   .mg.n6 { grid-template-rows: repeat(3, 1fr); }
+  .mg.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  .mg.n1 .mc img { object-fit: contain; }
   @media (orientation: landscape) { .mg.n6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; } }
   .mc { position: relative; overflow: hidden; background: #111; border-radius: 6px; cursor: pointer; min-height: 0; min-width: 0; }
   .mc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s; }
@@ -514,7 +516,7 @@
   // ---------- Mosaik: 4 oder 6 Kacheln, Bilder wechseln zufällig ----------
   const mo = $('#mo'), mG = $('#mG');
   // mN: 4 oder 6 Felder, 0 = dynamisch (Bilder behalten ihr Format und füllen den Bildschirm)
-  let mN = [4, 6, 0].includes(+store.get('rd-mn', '4')) ? +store.get('rd-mn', '4') : 4, mSec = +store.get('rd-ms', '5') || 5, mFit = store.get('rd-mfit', '0') === '1';
+  let mN = [1, 4, 6, 0].includes(+store.get('rd-mn', '4')) ? +store.get('rd-mn', '4') : 4, mSec = +store.get('rd-ms', '5') || 5, mFit = store.get('rd-mfit', '0') === '1';
   let mPaused = false, mTimer = 0, mUsed = new Set(), mItems = [], mLast = -1;
   const GAP = 3;
   // Größe der Bilder im dynamischen Modus = Zielhöhe einer Reihe in px
@@ -643,7 +645,7 @@
     mG.className = 'mg ' + (mN ? 'n' + mN : 'dyn'); mG.replaceChildren();
     if (mN) for (let i = 0; i < mN; i++) {
       const c = el('div', 'mc' + (mFit ? ' fit' : ''));
-      c.onclick = () => { if (c._x) mOpenBig(c._x, c); };
+      c.onclick = () => { if (c._x && Date.now() - mSwiped > 400) mOpenBig(c._x, c); };
       mG.append(c);
     } else { const g = mGen; setTimeout(() => { if (g === mGen && !mStarted && mReady.length) { mStarted = true; dynLayout(); } }, 1500); }
     mFill();
@@ -708,10 +710,10 @@
     mCloseBig(); mFill();
   };
   function mUi() {
-    $('#mN').replaceChildren(...[[4, '4 Felder'], [6, '6 Felder'], [0, 'Dynamisch']].map(([n, l]) => { const b = el('button', 'chip' + (mN === n ? ' on' : ''), l); b.type = 'button'; b.onclick = () => { mN = n; store.set('rd-mn', n); mUi(); mBuild(); mTick(); }; return b; }));
+    $('#mN').replaceChildren(...[[1, '1 Bild'], [4, '4 Felder'], [6, '6 Felder'], [0, 'Dynamisch']].map(([n, l]) => { const b = el('button', 'chip' + (mN === n ? ' on' : ''), l); b.type = 'button'; b.onclick = () => { mN = n; store.set('rd-mn', n); mUi(); mBuild(); mTick(); }; return b; }));
     $('#mS').hidden = !!mN; $('#mS').replaceChildren(...[[160, 'Klein'], [260, 'Mittel'], [400, 'Groß']].map(([n, l]) => { const b = el('button', 'chip' + (mSize === n ? ' on' : ''), l); b.type = 'button'; b.onclick = () => { mSize = n; store.set('rd-md', n); mUi(); dynLayout(); }; return b; }));
     $('#mT').replaceChildren(...[3, 5, 10, 20].map((n) => { const b = el('button', 'chip' + (mSec === n ? ' on' : ''), n + ' s'); b.type = 'button'; b.onclick = () => { mSec = n; store.set('rd-ms', n); mUi(); mTick(); }; return b; }));
-    $('#mFit').hidden = !mN; $('#mFit').classList.toggle('on', mFit); $('#mFit').textContent = mFit ? 'Ganz' : 'Füllen'; $('#mP').textContent = mPaused ? 'Weiter' : 'Pause'; $('#mP').classList.toggle('on', mPaused);
+    $('#mFit').hidden = !mN || mN === 1; $('#mFit').classList.toggle('on', mFit); $('#mFit').textContent = mFit ? 'Ganz' : 'Füllen'; $('#mP').textContent = mPaused ? 'Weiter' : 'Pause'; $('#mP').classList.toggle('on', mPaused);
   }
   function mOpen() {
     if (!posts.length) return;
@@ -720,6 +722,16 @@
     history.pushState({ m: 1 }, '', location.href);
   }
   addEventListener('resize', () => { if (!mo.hidden && !mN) dynLayout(); });
+  // Ein-Bild-Modus: nach links/rechts wischen zeigt sofort das nächste Bild
+  let mTx = null;
+  mG.addEventListener('touchstart', (e) => { mTx = mN === 1 && e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+  mG.addEventListener('touchend', (e) => {
+    if (!mTx || mN !== 1 || !ml.hidden) return; const t = e.changedTouches[0], dx = t.clientX - mTx[0], dy = t.clientY - mTx[1]; mTx = null;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const c = mG.children[0]; if (!c || !mReady.length) { mFill(); return; }
+    mPut(c, mTake()); mLockFor(); mFill(); mTick(); mSwiped = Date.now();
+  }, { passive: true });
+  let mSwiped = 0;
   function mClose(back = true) {
     if (mo.hidden) return; clearInterval(mTimer); mo.hidden = true; ml.hidden = true; mGen++; mReady = []; mG.replaceChildren(); mItems = []; document.body.style.overflow = '';
     if (mStale) { mStale = false; grid.replaceChildren(); posts.forEach(tile); stateEl.replaceChildren(); if (!done) more(); }
