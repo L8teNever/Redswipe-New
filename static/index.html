@@ -1037,7 +1037,7 @@
     load();
   });
   modeSel.onChange = () => { mode = modeSel.value; syncMode(); load(); };
-  syncMode();
+  // syncMode() läuft erst beim Start ganz unten: hier sind SORT_NAMES und Co. noch nicht da (Absturz im Live-Modus)
 
   // ---------- Hilfsfunktionen ----------
   function el(tag, cls, text) {
