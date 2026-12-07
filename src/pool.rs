@@ -155,6 +155,10 @@ fn mark_seen(id: &str) {
 }
 
 pub fn start(st: AppState) {
+    // Ohne Scanner (NSFW_URL leer) kann der Vorrat nie fertig werden: dann auch nicht im Hintergrund nachladen
+    if std::env::var("NSFW_URL").map_or(true, |v| v.trim().is_empty()) {
+        return;
+    }
     tokio::spawn(crawl_loop(st.clone()));
     tokio::spawn(maint_loop(st));
 }

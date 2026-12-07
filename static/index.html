@@ -999,7 +999,10 @@
   };
 
   // ---------- Modus: "pool" = gescannt, für dich (Standard), "live" = direkt von Reddit ----------
-  let mode = store.get('rs-mode') === 'live' ? 'live' : 'pool';
+  // Nur Live: Der Scanner auf dem Server ist aus. Es wird nichts erkannt und kein Scan angefragt.
+  // Zum Zurückschalten auf false setzen (und auf dem Server NSFW_URL wieder aktivieren).
+  const LIVE_ONLY = true;
+  let mode = LIVE_ONLY || store.get('rs-mode') === 'live' ? 'live' : 'pool';
   const modeSel = segGroup($('#mode'));
   modeSel.value = mode;
   const modeToggleBtn = $('#modeToggleBtn');
@@ -1619,7 +1622,7 @@
 
   // Ergebnis für ein Medium holen (läuft immer, auch bei ausgeschaltetem Overlay); p = Abstand zum sichtbaren Beitrag.
   async function scanSlide(slide, m, p) {
-    if (!m.src || (m.type !== 'image' && m.type !== 'video') || slide._scanDone) return;
+    if (LIVE_ONLY || !m.src || (m.type !== 'image' && m.type !== 'video') || slide._scanDone) return;
     slide._scanP = Math.min(slide._scanP ?? 99, p);
     if (slide._scanBusy) return;
     slide._scanBusy = true;
@@ -1684,6 +1687,7 @@
     scanWin = new Set();
     let s = sec;
     for (let p = 0; p <= 3 && s && s.classList.contains('post'); p++, s = s.nextElementSibling) scanWin.add(s);
+    if (LIVE_ONLY) { scanWin.forEach((x) => refreshScore(x)); return; }
     // Position an den Server melden: Aufträge außerhalb dieser Beiträge werden zurückgestuft bzw. abgebrochen.
     const items = [];
     scanWin.forEach((x) => (x._media || []).forEach((m) => { if (m.src && (m.type === 'image' || m.type === 'video')) items.push([m.type, m.src]); }));
@@ -3540,13 +3544,27 @@
     } catch { /* nochmal */ }
     introTimer = setTimeout(introTick, 3000);
   }
-  feed.replaceChildren();
-  intro.hidden = false;
-  introTick();
-  // Vorrat schon im Hintergrund vorladen, während der Startbildschirm aktiv ist
-  mode = 'pool';
-  syncMode();
-  load();
+  if (LIVE_ONLY) {
+    // Ohne Startbildschirm direkt los; alles rund um Scan und Vorrat ausblenden
+    const hide = (n) => { if (n) n.style.display = 'none'; };
+    const sectWith = (title) => [...document.querySelectorAll('.sect')].find((x) => x.textContent.trim().startsWith(title));
+    [modeToggleBtn, $('#mode'), $('#modeHelp'), sectWith('Modus'), $('#ageSect'), $('#ageRange'),
+      $('#scanSw').closest('.item'), $('#nowBtn').closest('.item'), $('#ageHide').closest('.item')].forEach(hide);
+    ['Vorrat', 'Scanner'].forEach((t) => {
+      for (let n = sectWith(t); n; n = n.nextElementSibling) { if (n.classList.contains('sect') && !n.textContent.trim().startsWith(t)) break; hide(n); }
+    });
+    setScanOn(false);
+    syncMode();
+    load();
+  } else {
+    feed.replaceChildren();
+    intro.hidden = false;
+    introTick();
+    // Vorrat schon im Hintergrund vorladen, während der Startbildschirm aktiv ist
+    mode = 'pool';
+    syncMode();
+    load();
+  }
 
   $('#introGo').addEventListener('click', () => {
     clearTimeout(introTimer);
