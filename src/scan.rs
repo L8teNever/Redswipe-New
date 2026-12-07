@@ -26,6 +26,10 @@ use crate::{AppState, Post, err, media_allowed, optimize, pool};
 
 const MAX_QUEUE: usize = 1200;
 
+pub fn enabled() -> bool {
+    scanner().is_some()
+}
+
 fn scanner() -> Option<String> {
     let v = env::var("NSFW_URL").ok()?;
     let v = v.trim().trim_end_matches('/').to_string();

@@ -3550,9 +3550,11 @@
     const sectWith = (title) => [...document.querySelectorAll('.sect')].find((x) => x.textContent.trim().startsWith(title));
     [modeToggleBtn, $('#mode'), $('#modeHelp'), sectWith('Modus'), $('#ageSect'), $('#ageRange'),
       $('#scanSw').closest('.item'), $('#nowBtn').closest('.item'), $('#ageHide').closest('.item')].forEach(hide);
-    ['Vorrat', 'Scanner'].forEach((t) => {
-      for (let n = sectWith(t); n; n = n.nextElementSibling) { if (n.classList.contains('sect') && !n.textContent.trim().startsWith(t)) break; hide(n); }
-    });
+    for (let n = sectWith('Scanner'); n; n = n.nextElementSibling) { if (n.classList.contains('sect') && !n.textContent.trim().startsWith('Scanner')) break; hide(n); }
+    // Vom Vorrat bleibt nur die Karte mit den RedGIFs-Nischen
+    const vs = sectWith('Vorrat');
+    if (vs) { vs.textContent = 'RedGIFs-Nischen'; hide($('#poolState').closest('.card')); }
+    $('#rgOn').closest('.card').querySelector('p').textContent = 'Mischt Clips aus diesen RedGIFs-Nischen direkt in den Feed. Eine Nische pro Zeile oder mit Komma getrennt.';
     setScanOn(false);
     syncMode();
     load();

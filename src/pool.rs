@@ -288,6 +288,47 @@ async fn fill_redgifs(st: &AppState, source: &str) -> usize {
     added
 }
 
+/// Live-Modus (ohne Scanner): eine Seite aus einer zufälligen RedGIFs-Nische, ohne schon Gesehenes.
+/// Leer, wenn die Nischen ausgeschaltet sind oder RedGIFs nicht antwortet.
+pub async fn live_redgifs(st: &AppState) -> Vec<Post> {
+    let (on, niches, mut pages) = {
+        let s = lock();
+        (s.rg_on, s.rg_niches.clone(), s.rg_pages.clone())
+    };
+    if !on || niches.is_empty() {
+        return Vec::new();
+    }
+    // Alle erschöpft: wieder von vorn
+    if niches.iter().all(|n| pages.get(n) == Some(&0)) {
+        pages.clear();
+    }
+    let open: Vec<&String> = niches.iter().filter(|n| pages.get(*n) != Some(&0)).collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let rng = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as usize / 1000);
+    let niche = open[rng % open.len()].clone();
+    let page = pages.get(&niche).copied().unwrap_or(1);
+    let mut posts = match redgifs::niche_page(st, &niche, page).await {
+        Ok((posts, more)) => {
+            pages.insert(niche, if more { page + 1 } else { 0 });
+            posts
+        }
+        Err(m) => {
+            eprintln!("Live: RedGIFs #{niche} nicht ladbar: {m}");
+            return Vec::new();
+        }
+    };
+    {
+        let mut s = lock();
+        s.rg_pages = pages;
+        s.dirty = true;
+    }
+    tokio::task::spawn_blocking(save_if_dirty);
+    posts.retain(|p| !is_seen(&p.id));
+    posts
+}
+
 /// Neue Beiträge übernehmen und zum Scannen vormerken. None, wenn die Quelle inzwischen gewechselt hat.
 fn add(st: &AppState, source: &str, posts: Vec<Post>) -> Option<usize> {
     let mut fresh = Vec::new();

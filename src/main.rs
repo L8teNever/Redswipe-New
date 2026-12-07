@@ -212,6 +212,20 @@ pub fn err(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({ "error": msg.into() }))).into_response()
 }
 
+/// Zusätzliche Clips gleichmäßig zwischen die Beiträge streuen (nach je zwei Beiträgen einer).
+fn mix_in(posts: &mut Vec<Post>, extra: Vec<Post>) {
+    let mut extra = extra.into_iter();
+    let mut out = Vec::with_capacity(posts.len());
+    for (i, p) in std::mem::take(posts).into_iter().enumerate() {
+        out.push(p);
+        if i % 2 == 1 {
+            out.extend(extra.next());
+        }
+    }
+    out.extend(extra);
+    *posts = out;
+}
+
 async fn feed(State(st): State<AppState>, Query(p): Query<FeedQuery>) -> Response {
     if p.q.as_deref().map(str::trim) == Some("likes") {
         return likes_feed(&st, p.after).await;
@@ -242,6 +256,10 @@ async fn feed(State(st): State<AppState>, Query(p): Query<FeedQuery>) -> Respons
         Ok((mut posts, after)) => {
             // Schon gesehene Beiträge nicht noch einmal zeigen
             posts.retain(|p| !pool::is_seen(&p.id));
+            // Ohne Scanner gibt es keinen Vorrat: RedGIFs-Nischen direkt in die Live-Seite mischen
+            if !scan::enabled() {
+                mix_in(&mut posts, pool::live_redgifs(&st).await);
+            }
             scan::enqueue_posts(&st, &posts);
             Json(FeedResponse { posts, after }).into_response()
         }
