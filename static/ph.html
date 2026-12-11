@@ -210,8 +210,13 @@
   .kctl .prog .knob { transform: scale(1); }
   .kgz { position: absolute; inset: 0; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .pill.on .i-on { display: inline; }
-  .prog .heat { position: absolute; left: 0; right: 0; bottom: 13px; height: 18px; pointer-events: none; display: block; }
-  .prog .heat path { fill: var(--acc); }
+  .prog .heat, #ttBar .heat { position: absolute; left: 0; right: 0; width: 100%; bottom: 13px; height: 24px; pointer-events: none; display: block; }
+  .prog .heat path, #ttBar .heat path { fill: rgba(255,214,10,.45); }
+  .prog .heat rect, #ttBar .heat rect { fill: #ffd60a; }
+  #ttBar .heat { bottom: 11px; }
+  .spotpin { position: absolute; bottom: 38px; transform: translateX(-50%); background: #ffd60a; color: #000; font: 700 11px/1 system-ui; padding: 3px 6px; border-radius: 6px; pointer-events: none; white-space: nowrap; }
+  .spotpin::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -4px; border: 4px solid transparent; border-top-color: #ffd60a; }
+  .spotb { background: #ffd60a; color: #000; border: 0; border-radius: 14px; padding: 5px 10px; font: 700 12px/1 system-ui; white-space: nowrap; cursor: pointer; }
   .prog .tip { position: absolute; bottom: 24px; transform: translateX(-50%); background: rgba(20,18,19,.92); border-radius: 6px; padding: 2px 7px; font-size: 12px; font-weight: 600; display: none; white-space: nowrap; }
   .prog:hover .tip, .prog.drag .tip { display: block; }
   .crow { display: flex; align-items: center; gap: 2px; }
@@ -534,7 +539,7 @@
     <div class="fx l" id="fxL"><svg viewBox="0 0 24 24"><path d="M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg><span>10 s</span></div><div class="fx r" id="fxR"><svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z"/></svg><span>10 s</span></div><div class="fx c" id="fxC"></div>
     <div class="h2x" id="h2x">2× ▶▶</div>
     <div class="ctl" id="ctl">
-      <div class="prog" id="prog"><svg class="heat" id="pHeat" viewBox="0 0 120 18" preserveAspectRatio="none" aria-hidden="true"></svg><div class="tr"><div class="buf" id="pBuf"></div><div class="fill" id="pFill"></div></div><div class="knob" id="pKnob"></div><div class="tip" id="pTip"></div></div>
+      <div class="prog" id="prog"><svg class="heat" id="pHeat" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"></svg><div class="tr"><div class="buf" id="pBuf"></div><div class="fill" id="pFill"></div></div><div class="spotpin" id="pSpot" hidden></div><div class="knob" id="pKnob"></div><div class="tip" id="pTip"></div></div>
       <div class="crow">
         <button class="ib" id="cPlay" type="button" aria-label="Abspielen/Pause"></button>
         <button class="ib" id="cBack" type="button" aria-label="10 Sekunden zurück"><svg viewBox="0 0 24 24"><path d="M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg></button>
@@ -542,6 +547,7 @@
         <button class="ib" id="cMute" type="button" aria-label="Ton"></button>
         <input class="vol" id="cVol" type="range" min="0" max="1" step="0.05" aria-label="Lautstärke">
         <span class="tm" id="cTime">0:00 / 0:00</span>
+        <button class="spotb" id="cSpot" type="button" hidden aria-label="Zu deiner Stelle springen">▶ Stelle <b></b></button>
         <span class="sp"></span>
         <button class="ib" id="cFs" type="button" aria-label="Vollbild"></button>
       </div>
@@ -570,7 +576,7 @@
   <div id="tt2x" hidden>2× ▶▶</div>
   <div id="ttPause" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
   <div id="ttTime" hidden></div>
-  <div id="ttBar"><div class="tr"><div class="fill" id="ttFill"></div></div></div>
+  <div id="ttBar"><svg class="heat" id="ttHeat" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"></svg><div class="tr"><div class="fill" id="ttFill"></div></div></div>
 </div>
 <script>
 (() => {
@@ -1601,7 +1607,7 @@
     pv.play().catch(() => {});
   }
   async function openVideo(key) {
-    const my = ++pTok; if (hKey) hClose(); curKey = key; markWatched(key); hovHide(); hOpen(key);
+    const my = ++pTok; curKey = key; markWatched(key); hovHide(); pHeat.open(key);
     pUp.hidden = true; applyState({ up: 0, down: 0, fav: 0, sub: 0 }); $('#pLikes').textContent = ''; $('#pDislikes').textContent = ''; $('#pToast').hidden = true;
     player.classList.toggle('pb', isPb(key)); player.classList.toggle('my', key.startsWith('my:'));
     player.hidden = false; document.body.style.overflow = 'hidden';
@@ -1699,61 +1705,95 @@
   kProg.addEventListener('pointercancel', () => { kDrag = false; kProg.classList.remove('drag'); });
   kSync();
 
-  // ---------- Gesehen-Heatmap: welche Stellen ohne Vorspulen angeschaut wurden (sammelt sich über alle Durchläufe) ----------
-  const HB = 120, HMIN = 3; // Abschnitte je Video, Mindestlänge eines Laufs am Stück in Sekunden
-  let hKey = '', hBins = null, hRun = null, hSaveT = 0, hDelta = null, hPushT = 0;
+  // ---------- Deine Stellen: wohin du vorspulst und dann schaust (sammelt sich über alle Durchläufe) ----------
+  // Weggespultes zählt nicht (kurzer Lauf vor einem Sprung nach vorn, 2× halten), Schauen nach dem Vorspulen zählt dreifach.
+  const HB = 120, HMIN = 3, HSURE = 15, HJUMP = 3; // Abschnitte je Video; Mindestlauf; ab da zählt ein Lauf sicher; Gewicht nach Vorspulen
   const hLoad = (k) => { try { const a = JSON.parse(store.get('ph-heat:' + k, 'null')); return Array.isArray(a) && a.length === HB ? a : new Array(HB).fill(0); } catch { return new Array(HB).fill(0); } };
-  function hSave() {
-    if (!hKey || !hBins) return; hSaveT = Date.now();
-    store.set('ph-heat:' + hKey, JSON.stringify(hBins.map((v) => Math.round(v * 100) / 100)));
-    let idx = []; try { idx = JSON.parse(store.get('ph-heat-idx', '[]')); } catch {}
-    idx = [hKey].concat(idx.filter((k) => k !== hKey));
-    idx.splice(400).forEach((k) => { try { localStorage.removeItem('ph-heat:' + k); } catch {} });
-    store.set('ph-heat-idx', JSON.stringify(idx));
+  function heatTracker(v, svg, isDragging, onSpot) {
+    let key = '', bins = null, run = null, delta = null, saveT = 0, pushT = 0, lastT = 0, jumped = false;
+    function save() {
+      if (!key || !bins) return; saveT = Date.now();
+      store.set('ph-heat:' + key, JSON.stringify(bins.map((x) => Math.round(x * 100) / 100)));
+      let idx = []; try { idx = JSON.parse(store.get('ph-heat-idx', '[]')); } catch {}
+      idx = [key].concat(idx.filter((k) => k !== key));
+      idx.splice(400).forEach((k) => { try { localStorage.removeItem('ph-heat:' + k); } catch {} });
+      store.set('ph-heat-idx', JSON.stringify(idx));
+    }
+    function add(a, b, f) { // Strecke a..b (Sekunden) gutschreiben: ein voller Abschnitt = +f
+      const d = v.duration; if (!bins || !d || !isFinite(d) || b <= a) return;
+      const w = d / HB;
+      for (let i = Math.max(0, Math.floor(a / w)); i < HB && i * w < b; i++) { const x = f * Math.max(0, Math.min(b, (i + 1) * w) - Math.max(a, i * w)) / w; delta[i] += x; bins[i] += x; }
+    }
+    function flush(skipped) { // laufenden Lauf abschließen; war er kurz und danach wird vorgespult, war es nicht interessant
+      if (!run) return;
+      const r = run; run = null;
+      const len = r.last - r.start;
+      if (len < HMIN || (len < HSURE && (skipped === true || v.currentTime > r.last + 2.5))) return;
+      add(r.done, r.last, r.f); save(); draw();
+    }
+    function tick() {
+      if (!key || v.paused || v.seeking || isDragging()) return;
+      const t = v.currentTime;
+      if (v.playbackRate > 1) { lastT = t; return; }
+      if (run && (t < run.last || t - run.last > 2.5)) flush();
+      lastT = t;
+      if (!run) { run = { start: t, last: t, done: t, f: jumped ? HJUMP : 1 }; return; }
+      run.last = t;
+      if (t - run.start >= HSURE && t - run.done >= 2) { add(run.done, t, run.f); run.done = t; draw(); if (Date.now() - saveT > 8000) save(); if (Date.now() - pushT > 20000) push(); }
+    }
+    function draw() {
+      if (!bins) { svg.innerHTML = ''; if (onSpot) onSpot(null); return; }
+      const sm = bins.map((_, i) => (bins[Math.max(0, i - 1)] + 2 * bins[i] + bins[Math.min(HB - 1, i + 1)]) / 4);
+      const skip = 6, mx = Math.max(...sm.slice(skip)); // der Anfang läuft immer von selbst an und zählt nicht für die Höhe
+      if (mx < 0.3) { svg.innerHTML = ''; if (onSpot) onSpot(null); return; }
+      let d = 'M0 24'; sm.forEach((x, i) => { const f = i < skip ? Math.min(0.35, x / mx) : x / mx, y = (24 - 20 * Math.pow(f, 1.6)).toFixed(2); d += ' L' + i + ' ' + y + ' L' + (i + 1) + ' ' + y; }); d += ' L' + HB + ' 24Z';
+      const spots = []; let n = 0;
+      sm.forEach((x, i) => { if (i < skip || x < 0.6 * mx) return; n++; const l = spots[spots.length - 1]; if (l && i - l[1] <= 2) l[1] = i + 1; else spots.push([i, i + 1]); });
+      let m = ''; // helle Balken = deine Stellen, Strich = dort geht es los (nicht, wenn alles gleich oft lief)
+      if (n < HB / 2) spots.forEach(([a, b]) => { m += '<rect x="' + a + '" y="19" width="' + (b - a) + '" height="5"/><rect x="' + a + '" y="0" width="0.8" height="24"/>'; });
+      svg.innerHTML = '<path d="' + d + '"/>' + m;
+      if (onSpot) onSpot(n < HB / 2 && spots.length && v.duration ? spots[0][0] * v.duration / HB : null); // erste deiner Stellen = dort geht es los
+    }
+    function push(unload) { // neu Gezähltes an den Server schicken (Datenbank dort, gilt für alle Geräte)
+      if (!key || !delta || !delta.some((x) => x > 0.01)) return;
+      const k = key, a = delta.map((x) => Math.min(50, Math.round(x * 100) / 100)); delta = new Array(HB).fill(0); pushT = Date.now();
+      fetch('/api/heat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k, add: a }), keepalive: !!unload })
+        .then((r) => r.ok ? r.json() : Promise.reject()).catch(() => { if (key === k && delta) a.forEach((x, i) => { delta[i] += x; }); });
+    }
+    function close() { flush(); save(); push(); key = ''; bins = null; delta = null; draw(); }
+    function open(k) {
+      if (key) close();
+      key = k; bins = hLoad(k); delta = new Array(HB).fill(0); lastT = 0; jumped = false; run = null; draw();
+      fetch('/api/heat?k=' + encodeURIComponent(k)).then((r) => r.ok ? r.json() : null).then((d) => {
+        if (!d || key !== k || !Array.isArray(d.bins) || d.bins.length !== HB) return;
+        bins = d.bins.map((x, i) => x + (delta[i] || 0)); draw();
+      }).catch(() => {});
+    }
+    v.addEventListener('timeupdate', tick);
+    ['pause', 'emptied', 'ended', 'waiting'].forEach((e) => v.addEventListener(e, () => flush()));
+    v.addEventListener('seeking', () => {
+      flush();
+      const t = v.currentTime;
+      if (t > lastT + 3) jumped = true; else if (t < lastT - 30) jumped = false; // kurzes Zurück nach dem Vorspulen bleibt „vorgespult“
+      lastT = t;
+    });
+    v.addEventListener('ratechange', () => { if (v.playbackRate > 1) { flush(true); jumped = true; } });
+    addEventListener('pagehide', () => { flush(); save(); push(true); });
+    return { open, close };
   }
-  function hAdd(a, b) { // Strecke a..b (Sekunden) als gesehen gutschreiben: ein voller Abschnitt = +1
-    const d = pv.duration; if (!hBins || !d || !isFinite(d) || b <= a) return;
-    const w = d / HB;
-    for (let i = Math.max(0, Math.floor(a / w)); i < HB && i * w < b; i++) { const v = Math.max(0, Math.min(b, (i + 1) * w) - Math.max(a, i * w)) / w; if (hDelta) hDelta[i] += v; hBins[i] += v; }
+  const spotBtn = $('#cSpot'), spotPin = $('#pSpot'); let spotT = null;
+  const fmtT = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  function showSpot(t) {
+    spotT = t == null ? null : t;
+    const on = spotT != null && pv.duration && spotT > 3;
+    spotBtn.hidden = spotPin.hidden = !on;
+    if (!on) return;
+    spotBtn.querySelector('b').textContent = fmtT(spotT);
+    spotPin.style.left = (spotT / pv.duration * 100) + '%'; spotPin.textContent = fmtT(spotT);
   }
-  function hFlush() { // laufenden Lauf abschließen (nur wenn er lang genug am Stück war)
-    if (hRun && hRun.last - hRun.start >= HMIN) { hAdd(hRun.done, hRun.last); hSave(); hDraw(); }
-    hRun = null;
-  }
-  function hTick() {
-    if (!hKey || pv.paused || pv.seeking || dragging) return;
-    const t = pv.currentTime;
-    if (!hRun) { hRun = { start: t, last: t, done: t }; return; }
-    const dt = t - hRun.last;
-    if (dt < 0 || dt > 2.5) { hFlush(); hRun = { start: t, last: t, done: t }; return; } // Sprung = gespult
-    hRun.last = t;
-    if (t - hRun.start >= HMIN && t - hRun.done >= 2) { hAdd(hRun.done, t); hRun.done = t; hDraw(); if (Date.now() - hSaveT > 8000) hSave(); if (Date.now() - hPushT > 20000) hPush(); }
-  }
-  function hDraw() {
-    const svg = $('#pHeat'); if (!hBins) { svg.innerHTML = ''; return; }
-    const sm = hBins.map((_, i) => (hBins[Math.max(0, i - 1)] + 2 * hBins[i] + hBins[Math.min(HB - 1, i + 1)]) / 4);
-    const mx = Math.max(...sm); if (mx < 0.05) { svg.innerHTML = ''; return; }
-    let d = 'M0 18'; sm.forEach((v, i) => { const y = (18 - 16 * v / mx).toFixed(2); d += ' L' + i + ' ' + y + ' L' + (i + 1) + ' ' + y; }); d += ' L' + HB + ' 18Z';
-    svg.innerHTML = '<path d="' + d + '"/>';
-    svg.style.opacity = Math.min(0.85, 0.3 + 0.15 * mx).toFixed(2); // je öfter geschaut, desto kräftiger
-  }
-  function hPush(unload) { // neu gesehene Anteile an den Server schicken (Datenbank dort, gilt für alle Geräte)
-    if (!hKey || !hDelta || !hDelta.some((v) => v > 0.01)) return;
-    const k = hKey, add = hDelta.map((v) => Math.min(50, Math.round(v * 100) / 100)); hDelta = new Array(HB).fill(0); hPushT = Date.now();
-    fetch('/api/heat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k, add }), keepalive: !!unload })
-      .then((r) => r.ok ? r.json() : Promise.reject()).catch(() => { if (hKey === k && hDelta) add.forEach((v, i) => { hDelta[i] += v; }); });
-  }
-  function hOpen(k) {
-    hFlush(); hPush(); hKey = k; hBins = hLoad(k); hDelta = new Array(HB).fill(0); hDraw();
-    fetch('/api/heat?k=' + encodeURIComponent(k)).then((r) => r.ok ? r.json() : null).then((d) => {
-      if (!d || hKey !== k || !Array.isArray(d.bins) || d.bins.length !== HB) return;
-      hBins = d.bins.map((v, i) => v + (hDelta[i] || 0)); hDraw();
-    }).catch(() => {});
-  }
-  function hClose() { hFlush(); hSave(); hPush(); hKey = ''; hBins = null; hDelta = null; hDraw(); }
-  pv.addEventListener('timeupdate', hTick);
-  ['pause', 'seeking', 'emptied', 'ended', 'waiting'].forEach((e) => pv.addEventListener(e, hFlush));
-  addEventListener('pagehide', () => { hFlush(); hSave(); hPush(true); });
+  spotBtn.onclick = () => { if (spotT == null) return; pv.currentTime = spotT; pv.play().catch(() => {}); progress(); wake(); };
+  pv.addEventListener('durationchange', () => showSpot(spotT));
+  const pHeat = heatTracker(pv, $('#pHeat'), () => dragging, showSpot);
   ['play', 'pause', 'volumechange'].forEach((e) => pv.addEventListener(e, () => { sync(); wake(); }));
   ['timeupdate', 'progress', 'durationchange', 'loadedmetadata'].forEach((e) => pv.addEventListener(e, progress));
   document.addEventListener('fullscreenchange', () => { sync(); if (!document.fullscreenElement) try { screen.orientation.unlock(); } catch {} });
@@ -1850,7 +1890,7 @@
     if (!peek.hidden) closePeek();
     veil.hidden = false; veil.focus();
   });
-  function closeVideo() { hClose(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); pv.playbackRate = 1; pTok++; curKey = ''; stop(); pv.removeAttribute('poster'); player.hidden = true; document.body.style.overflow = ''; document.title = kind === 'user' ? ($('#uName').textContent + ' · ' + siteName()) : 'Redswipe · Pornhub'; }
+  function closeVideo() { pHeat.close(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); pv.playbackRate = 1; pTok++; curKey = ''; stop(); pv.removeAttribute('poster'); player.hidden = true; document.body.style.overflow = ''; document.title = kind === 'user' ? ($('#uName').textContent + ' · ' + siteName()) : 'Redswipe · Pornhub'; }
   function route() {
     const h = location.hash, m = h.match(/[#&]v=([A-Za-z0-9_:.-]+)/), u = h.match(/[#&]u=(\/[A-Za-z0-9_.\/-]+)/);
     if (m) { openVideo(m[1]); return; }
@@ -1866,6 +1906,7 @@
   // ---------- Swipe-Ansicht (wie TikTok): Videos der aktuellen Liste nacheinander, in der Reihenfolge der Kacheln ----------
   const tt = $('#tt'), ttFeed = $('#ttFeed'), ttFab = $('#ttFab'), ttBar = $('#ttBar'), ttFill = $('#ttFill'), ttTime = $('#ttTime'), tt2x = $('#tt2x'), ttPauseIc = $('#ttPause'), ttMute = $('#ttMute');
   const ttV = document.createElement('video'); ttV.playsInline = true; ttV.loop = true; ttV.preload = 'auto';
+  const ttH = heatTracker(ttV, $('#ttHeat'), () => ttBar.classList.contains('drag'));
   let ttIdx = -1, ttTok = 0, ttHls = null, ttBlob = '', ttSaved = null, ttResume = false, ttObs = null, ttGridObs = null;
   const ttRes = new Map(); // Video-Adresse je Video (Promise), damit das nächste schon vorab aufgelöst ist
   const gridKeys = () => [...new Set([...grid.querySelectorAll('.card[data-k]')].map((c) => c.dataset.k).filter(Boolean))];
@@ -1912,6 +1953,7 @@
     return ttRes.get(k);
   }
   function ttStop() {
+    ttH.close();
     if (ttHls) { ttHls.destroy(); ttHls = null; }
     ttV.onerror = null; ttV.pause(); ttV.removeAttribute('src'); ttV.load(); ttV.classList.remove('on'); ttV.playbackRate = 1;
     if (ttBlob) { URL.revokeObjectURL(ttBlob); ttBlob = ''; }
@@ -1921,7 +1963,7 @@
     if (i === ttIdx || tt.hidden) return;
     const s = ttFeed.children[i]; if (!s) return;
     ttIdx = i; const my = ++ttTok, k = s.dataset.k;
-    ttStop(); s.insertBefore(ttV, s.children[1]); ttMsg(s, 'Lädt …');
+    ttStop(); ttH.open(k); s.insertBefore(ttV, s.children[1]); ttMsg(s, 'Lädt …');
     if (i >= ttFeed.children.length - 4 && kind !== 'offline') more(); // rechtzeitig weitere Videos der Liste nachladen
     try {
       const src = await ttSrc(k); if (my !== ttTok) return;
