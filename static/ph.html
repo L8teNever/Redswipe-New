@@ -153,7 +153,7 @@
   /* Eigener Player */
   #player:fullscreen .bar, #player:fullscreen .acts { display: none; }
   #player .toast { bottom: auto; top: 16px; }
-  .gz { position: absolute; inset: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .gz { position: absolute; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .ctl { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 12px 6px; background: linear-gradient(transparent, rgba(0,0,0,.75)); transition: opacity .25s; }
   .stage.idle .ctl { opacity: 0; pointer-events: none; }
   .stage.idle { cursor: none; }
@@ -1839,14 +1839,25 @@
   stage.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // Gesten: Halten = 2×, Doppeltipp links/rechts = ±10 s, einfacher Tipp = Leiste (Touch) bzw. Pause (Maus)
-  let holdT = 0, holding = false, lastTap = 0, lastSide = '', tapT = 0, downX = 0, downY = 0;
+  let holdT = 0, holding = false, scrub = null, lastTap = 0, lastSide = '', tapT = 0, downX = 0, downY = 0;
   gz.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     downX = e.clientX; downY = e.clientY;
-    holdT = setTimeout(() => { holdT = 0; holding = true; pv.playbackRate = 2; if (pv.paused) pv.play().catch(() => {}); h2x.classList.add('show'); stage.classList.add('idle'); }, 380);
+    holdT = setTimeout(() => { holdT = 0; holding = true; scrub = { x: downX, t: pv.currentTime, moved: false }; pv.playbackRate = 2; if (pv.paused) pv.play().catch(() => {}); h2x.textContent = '2× ▶▶'; h2x.classList.add('show'); stage.classList.add('idle'); }, 380);
   });
-  const endHold = () => { clearTimeout(holdT); holdT = 0; if (holding) { holding = false; pv.playbackRate = 1; h2x.classList.remove('show'); return true; } return false; };
-  gz.addEventListener('pointermove', (e) => { if (holdT && Math.hypot(e.clientX - downX, e.clientY - downY) > 12) { clearTimeout(holdT); holdT = 0; } });
+  const endHold = () => { clearTimeout(holdT); holdT = 0; if (holding) { holding = false; scrub = null; pv.playbackRate = 1; h2x.classList.remove('show'); return true; } return false; };
+  gz.addEventListener('pointermove', (e) => { // Halten + seitlich ziehen: rechts = vorspulen, links = zurück (Ganze Breite ≈ 2 Minuten)
+    if (holding && scrub && pv.duration) {
+      const w = gz.getBoundingClientRect().width || 1, dx = e.clientX - scrub.x;
+      if (!scrub.moved && Math.abs(dx) < 14) return;
+      if (!scrub.moved) { scrub.moved = true; scrub.x = e.clientX; return; }
+      scrub.x = e.clientX; // relativ zur aktuellen Position, das Video läuft mit 2× weiter
+      const t = Math.max(0, Math.min(pv.duration - 0.3, pv.currentTime + dx / w * Math.min(pv.duration, 120)));
+      if (Math.abs(t - pv.currentTime) > 0.25) pv.currentTime = t;
+      h2x.textContent = (dx >= 0 ? '▶▶ ' : '◀◀ ') + tfmt(t);
+      return;
+    }
+    if (holdT && Math.hypot(e.clientX - downX, e.clientY - downY) > 12) { clearTimeout(holdT); holdT = 0; } });
   gz.addEventListener('pointercancel', endHold); gz.addEventListener('pointerleave', endHold);
   gz.addEventListener('pointerup', (e) => {
     if (e.button !== 0) return;
