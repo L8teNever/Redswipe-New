@@ -547,7 +547,6 @@
         <button class="ib" id="cMute" type="button" aria-label="Ton"></button>
         <input class="vol" id="cVol" type="range" min="0" max="1" step="0.05" aria-label="Lautstärke">
         <span class="tm" id="cTime">0:00 / 0:00</span>
-        <button class="spotb" id="cSpot" type="button" hidden aria-label="Zu deiner Stelle springen">▶ Stelle <b></b></button>
         <span class="sp"></span>
         <button class="ib" id="cFs" type="button" aria-label="Vollbild"></button>
       </div>
@@ -1803,17 +1802,15 @@
     addEventListener('pagehide', () => { flush(); save(); push(true); lsave(); lpush(true); });
     return { open, close };
   }
-  const spotBtn = $('#cSpot'), spotPin = $('#pSpot'); let spotT = null;
+  const spotPin = $('#pSpot'); let spotT = null;
   const fmtT = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
   function showSpot(t) {
     spotT = t == null ? null : t;
     const on = spotT != null && pv.duration && spotT > 3;
-    spotBtn.hidden = spotPin.hidden = !on;
+    spotPin.hidden = !on;
     if (!on) return;
-    spotBtn.querySelector('b').textContent = fmtT(spotT);
     spotPin.style.left = (spotT / pv.duration * 100) + '%'; spotPin.textContent = fmtT(spotT);
   }
-  spotBtn.onclick = () => { if (spotT == null) return; pv.currentTime = spotT; pv.play().catch(() => {}); progress(); wake(); };
   pv.addEventListener('durationchange', () => showSpot(spotT));
   const pHeat = heatTracker(pv, $('#pHeat'), () => dragging, showSpot);
   ['play', 'pause', 'volumechange'].forEach((e) => pv.addEventListener(e, () => { sync(); wake(); }));
