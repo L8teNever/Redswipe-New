@@ -499,10 +499,8 @@
   <!-- Selten genutzte Werkzeuge: beschriftet im Menü, die Buttons behalten ihre IDs -->
   <div id="moreMenu" class="glass" role="menu" hidden>
     <div class="mh">3D &amp; Video</div>
-    <button id="avBtn" class="ib mi" type="button" role="menuitem" aria-label="Anime-Avatar" title="Bewegung aus dem Video auf ein Anime-Modell übertragen"><span class="ic" data-ic="face"></span><span class="ml">Anime-Avatar</span></button>
     <button id="popBtn" class="ib mi" type="button" role="menuitem" aria-label="Personen herausstellen" title="Personen aus dem Video herausstellen"><span class="ic" data-ic="person"></span><span class="ml">Personen herausstellen</span></button>
     <button id="fxBtn" class="ib mi" type="button" role="menuitem" aria-label="3D-Effekt" title="3D-Effekt an/aus"><span class="ic" data-ic="layers"></span><span class="ml">3D-Effekt</span></button>
-    <button id="vrBtn" class="ib mi" type="button" role="menuitem" aria-label="VR-Ansicht" title="VR / Mixed Reality: Auto, An, Aus"><span class="ic" data-ic="view_in_ar"></span><span class="ml">VR-Ansicht</span></button>
     <div class="mh">Ansicht</div>
     <button id="uiHideBtn" class="ib mi" type="button" role="menuitem" aria-label="Oberfläche ausblenden" title="Oberfläche ausblenden (Taste H)"><span class="ic" data-ic="visibility_off"></span><span class="ml">Oberfläche ausblenden <kbd>H</kbd></span></button>
     <div class="mh">Andere Seiten</div>
@@ -3533,6 +3531,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) docum
 <script>/* Als „Shorts“ in der Pornhub-Seite eingebettet: Link zurück dorthin ist überflüssig */ if (window.top !== window) document.querySelectorAll('a[target="_top"][href="/"]').forEach((a) => a.remove());</script>
 <!-- Reste der früheren Scan-Version (vom Skript noch erwartet, nie sichtbar). Volle Version: Branch archiv-scanner -->
 <div id="legacyScan" hidden>
+    <button id="avBtn" class="ib mi" type="button" role="menuitem" aria-label="Anime-Avatar" title="Bewegung aus dem Video auf ein Anime-Modell übertragen"><span class="ic" data-ic="face"></span><span class="ml">Anime-Avatar</span></button>
+    <button id="vrBtn" class="ib mi" type="button" role="menuitem" aria-label="VR-Ansicht" title="VR / Mixed Reality: Auto, An, Aus"><span class="ic" data-ic="view_in_ar"></span><span class="ml">VR-Ansicht</span></button>
       <label class="item">
         <span class="lead"><span class="ic" data-ic="visibility"></span></span>
         <span class="txt"><span class="tt">Scan-Overlay</span><span class="st" style="display:block">Rahmen, Skelett und Personen-Infos über dem Bild. Gescannt wird immer im Hintergrund.</span></span>
