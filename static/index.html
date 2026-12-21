@@ -122,6 +122,7 @@
   .rail .up.on { background: var(--pc); color: var(--on-pc); border-color: transparent; }
   .rail .down.on { background: var(--tc); color: var(--on-tc); border-color: transparent; }
   .rail .follow.on { background: var(--ok); color: #00391b; border-color: transparent; }
+  .rail .auto.on { background: var(--pc); color: var(--on-pc); border-color: transparent; }
 
   .pauseicon { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; border-radius: 38px; display: grid; place-items: center;
     transform: translate(-50%, -50%) scale(.7); opacity: 0; transition: opacity .25s, transform .35s var(--spring); pointer-events: none; z-index: 3; }
@@ -1548,6 +1549,7 @@
       fetch('/api/pool/seen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sec._post.id }) }).catch(() => {});
     }
     sec._since = Date.now();
+    autoArm(sec);
     scanAhead(sec);
     refreshScore(sec);
     sec.querySelectorAll('iframe[data-src]').forEach((f) => { if (!f.src) f.src = f.dataset.src; });
@@ -1579,6 +1581,53 @@
         else onHidden(e.target);
       }
     }, { root: feed, threshold: 0.6 });
+  }
+
+  // ---------- Auto-Swipe: nach dem Ende eines Videos (Bilder nach 6 s) automatisch zum nächsten Beitrag ----------
+  const AUTO_KEY = 'rs-auto';
+  const AUTO_MIN_MS = 5000;   // sehr kurze Clips laufen mehrmals, bis mindestens so viel Zeit vergangen ist
+  const AUTO_IMG_MS = 6000;   // Standzeit für Bilder und Beiträge ohne Video
+  let autoOn = store.get(AUTO_KEY) === '1';
+  let autoTimer = 0;
+  function autoBusy() { return document.hidden || document.querySelector('.sheet:not([hidden])') || ($('#intro') && !$('#intro').hidden); }
+  function autoNext(sec) {
+    clearTimeout(autoTimer);
+    if (!autoOn || !sec || sec.dataset.visible !== '1') return;
+    if (autoBusy()) { autoTimer = setTimeout(() => autoNext(sec), 1500); return; }
+    feed.scrollBy({ top: feed.clientHeight, behavior: 'smooth' });
+  }
+  function autoArm(sec) {
+    clearTimeout(autoTimer);
+    if (!autoOn || !sec || sec.dataset.visible !== '1') return;
+    if (!sec.querySelector('video')) autoTimer = setTimeout(() => autoNext(sec), AUTO_IMG_MS);
+  }
+  // Video-Ende erkennen: die Videos laufen in Schleife, also zählt der Sprung zurück an den Anfang
+  feed.addEventListener('timeupdate', (e) => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement)) return;
+    const last = v._lt; v._lt = v.currentTime;
+    if (!autoOn || v.seeking || last == null || v.currentTime + 0.3 >= last) return;
+    const sec = v.closest('.post');
+    if (!sec || sec.dataset.visible !== '1' || activeVideo(sec) !== v) return;
+    if (Date.now() - (sec._since || 0) >= AUTO_MIN_MS) autoNext(sec);
+  }, true);
+  feed.addEventListener('seeking', (e) => { if (e.target instanceof HTMLVideoElement) e.target._lt = null; }, true);
+  feed.addEventListener('ended', (e) => { const sec = e.target.closest && e.target.closest('.post'); if (sec) autoNext(sec); }, true);
+  function paintAuto() {
+    document.querySelectorAll('.rail .auto').forEach((b) => {
+      b.classList.toggle('on', autoOn);
+      b.setAttribute('aria-label', autoOn ? 'Auto-Swipe aus' : 'Auto-Swipe an');
+      b.title = autoOn ? 'Auto-Swipe ist an' : 'Auto-Swipe';
+    });
+  }
+  function setAuto(on) {
+    autoOn = on;
+    store.set(AUTO_KEY, on ? '1' : '0');
+    paintAuto();
+    const posts = feed.querySelectorAll('.post');
+    const cur = posts[Math.round(feed.scrollTop / Math.max(1, feed.clientHeight))];
+    if (on) { if (cur) cur._since = Date.now(); autoArm(cur); } else clearTimeout(autoTimer);
+    toast('Auto-Swipe ' + (on ? 'an' : 'aus'), on ? 'fast_forward' : 'info');
   }
 
   // ---------- Geschmack: Bewertung 0-100 % und Lernen ----------
@@ -1990,6 +2039,10 @@
       fb._paint = paintF;
       rail.appendChild(fb);
     }
+    const ab = railBtn('auto', 'fast_forward', 'Auto-Swipe');
+    ab.addEventListener('click', (e) => { e.stopPropagation(); setAuto(!autoOn); });
+    rail.appendChild(ab);
+    queueMicrotask(paintAuto);
     return rail;
   }
 
