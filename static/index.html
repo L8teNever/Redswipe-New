@@ -655,6 +655,87 @@
   <div class="state"><div class="loader" aria-label="Lädt"></div></div>
 </div>
 
+<!-- Reste der früheren Scan-Version (vom Skript noch erwartet, nie sichtbar). Volle Version: Branch archiv-scanner -->
+<div id="legacyScan" hidden>
+    <button id="avBtn" class="ib mi" type="button" role="menuitem" aria-label="Anime-Avatar" title="Bewegung aus dem Video auf ein Anime-Modell übertragen"><span class="ic" data-ic="face"></span><span class="ml">Anime-Avatar</span></button>
+    <button id="vrBtn" class="ib mi" type="button" role="menuitem" aria-label="VR-Ansicht" title="VR / Mixed Reality: Auto, An, Aus"><span class="ic" data-ic="view_in_ar"></span><span class="ml">VR-Ansicht</span></button>
+      <label class="item">
+        <span class="lead"><span class="ic" data-ic="visibility"></span></span>
+        <span class="txt"><span class="tt">Scan-Overlay</span><span class="st" style="display:block">Rahmen, Skelett und Personen-Infos über dem Bild. Gescannt wird immer im Hintergrund.</span></span>
+        <input id="scanSw" class="sw" type="checkbox">
+      </label>
+      <div class="item">
+        <span class="lead"><span class="ic" data-ic="bolt"></span></span>
+        <span class="txt"><span class="tt">Jetzt scannen</span><span class="st" style="display:block">Den gerade sichtbaren Beitrag sofort neu scannen, vor allem anderen.</span></span>
+        <button id="nowBtn" class="btn tonal" type="button"><span class="ic" data-ic="bolt"></span>Scannen</button>
+      </div>
+      <label class="item" id="ageSect">
+        <span class="lead"><span class="ic" data-ic="cake"></span></span>
+        <span class="txt"><span class="tt">Alters-Filter</span><span class="st" style="display:block">Personen außerhalb des Bereichs markieren. Die Schätzung ist grob (±5–8 Jahre).</span></span>
+        <input id="ageOn" class="sw" type="checkbox">
+      </label>
+      <div class="range" id="ageRange">
+        Von
+        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="ageMin" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
+          <input id="ageMin" type="number" min="0" max="120" inputmode="numeric" aria-label="Mindestalter">
+          <button class="ib" type="button" data-step="1" data-for="ageMin" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
+        bis
+        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="ageMax" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
+          <input id="ageMax" type="number" min="0" max="120" inputmode="numeric" aria-label="Höchstalter">
+          <button class="ib" type="button" data-step="1" data-for="ageMax" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
+      </div>
+      <label class="item">
+        <span class="lead"><span class="ic" data-ic="hide"></span></span>
+        <span class="txt"><span class="tt">Ausblenden statt markieren</span><span class="st" style="display:block">Beiträge außerhalb des Alters ganz überspringen.</span></span>
+        <input id="ageHide" class="sw" type="checkbox">
+      </label>
+    <div class="card">
+      <div class="chead"><span class="lead"><span class="ic" data-ic="layers"></span></span><span class="tt">Im Hintergrund gescannt</span></div>
+      <div id="poolState" class="status">Wird geladen …</div>
+    </div>
+    <div class="sect">Geschmack</div>
+    <div class="card">
+      <div class="chead"><span class="lead"><span class="ic" data-ic="favorite"></span></span><span class="tt">Was die App gelernt hat</span></div>
+      <div id="tasteState" class="status">Wird geladen …</div>
+      <div class="btns"><button id="tasteReset" class="btn danger" type="button"><span class="ic" data-ic="restart"></span>Gelerntes zurücksetzen</button></div>
+    </div>
+    <div class="sect">Scanner</div>
+    <div class="card list">
+      <div class="item col perf">
+        <span class="lead"><span class="ic" data-ic="memory"></span></span>
+        <span class="txt"><span class="tt">Leistung</span>
+          <span class="st" style="display:block">CPU-Auslastung des Servers</span></span>
+        <span class="big" id="cpuPct">–</span>
+        <div style="flex-basis:100%">
+          <div class="meter" id="cpuMeter"><i style="width:0"></i></div>
+          <div class="st" id="wkState" style="color:var(--on-surf-v);font-size:13px">Wird geladen …</div>
+          <div id="wkTiles"></div>
+        </div>
+      </div>
+      <div class="item">
+        <span class="lead"><span class="ic" data-ic="layers"></span></span>
+        <span class="txt"><span class="tt">Gleichzeitig</span><span class="st" style="display:block">Medien parallel (1–12). Mehr ist schneller, belastet den Server stärker.</span></span>
+        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="wkN" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
+          <input id="wkN" type="number" min="1" max="12" inputmode="numeric" aria-label="Gleichzeitige Scans">
+          <button class="ib" type="button" data-step="1" data-for="wkN" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
+      </div>
+      <div class="item">
+        <span class="lead"><span class="ic" data-ic="splitscreen"></span></span>
+        <span class="txt"><span class="tt">Teile pro Video</span><span class="st" style="display:block">Video in Abschnitte zerlegen, die parallel laufen (1–16).</span></span>
+        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="wkParts" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
+          <input id="wkParts" type="number" min="1" max="16" inputmode="numeric" aria-label="Teile pro Video">
+          <button class="ib" type="button" data-step="1" data-for="wkParts" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
+      </div>
+      <div class="item"><span class="txt"></span><button id="wkSave" class="btn tonal" type="button"><span class="ic" data-ic="check"></span>Übernehmen</button></div>
+    </div>
+    <div class="sect">Modus</div>
+    <div id="mode" class="seg" role="radiogroup" aria-label="Modus">
+      <button type="button" role="radio" data-v="pool"><span class="ic" data-ic="favorite"></span>Gescannt, für dich</button>
+      <button type="button" role="radio" data-v="live"><span class="ic" data-ic="public"></span>Live von Reddit</button>
+    </div>
+    <p class="help" id="modeHelp"></p>
+    <button id="modeToggleBtn" class="ib mi" type="button" role="menuitem" aria-label="Modus wechseln" title="Zwischen Gescannt und Live wechseln"><span class="ic" data-ic="public"></span><span class="ml">Gescannt / Live</span></button>
+</div>
 <script>
 (() => {
   'use strict';
@@ -3529,86 +3610,5 @@
 <script>/* Akku: Im Hintergrund laufen keine Videos weiter */
 document.addEventListener('visibilitychange', () => { if (document.hidden) document.querySelectorAll('video, audio').forEach((m) => { if (!m.paused) m.pause(); }); });</script>
 <script>/* Als „Shorts“ in der Pornhub-Seite eingebettet: Link zurück dorthin ist überflüssig */ if (window.top !== window) document.querySelectorAll('a[target="_top"][href="/"]').forEach((a) => a.remove());</script>
-<!-- Reste der früheren Scan-Version (vom Skript noch erwartet, nie sichtbar). Volle Version: Branch archiv-scanner -->
-<div id="legacyScan" hidden>
-    <button id="avBtn" class="ib mi" type="button" role="menuitem" aria-label="Anime-Avatar" title="Bewegung aus dem Video auf ein Anime-Modell übertragen"><span class="ic" data-ic="face"></span><span class="ml">Anime-Avatar</span></button>
-    <button id="vrBtn" class="ib mi" type="button" role="menuitem" aria-label="VR-Ansicht" title="VR / Mixed Reality: Auto, An, Aus"><span class="ic" data-ic="view_in_ar"></span><span class="ml">VR-Ansicht</span></button>
-      <label class="item">
-        <span class="lead"><span class="ic" data-ic="visibility"></span></span>
-        <span class="txt"><span class="tt">Scan-Overlay</span><span class="st" style="display:block">Rahmen, Skelett und Personen-Infos über dem Bild. Gescannt wird immer im Hintergrund.</span></span>
-        <input id="scanSw" class="sw" type="checkbox">
-      </label>
-      <div class="item">
-        <span class="lead"><span class="ic" data-ic="bolt"></span></span>
-        <span class="txt"><span class="tt">Jetzt scannen</span><span class="st" style="display:block">Den gerade sichtbaren Beitrag sofort neu scannen, vor allem anderen.</span></span>
-        <button id="nowBtn" class="btn tonal" type="button"><span class="ic" data-ic="bolt"></span>Scannen</button>
-      </div>
-      <label class="item" id="ageSect">
-        <span class="lead"><span class="ic" data-ic="cake"></span></span>
-        <span class="txt"><span class="tt">Alters-Filter</span><span class="st" style="display:block">Personen außerhalb des Bereichs markieren. Die Schätzung ist grob (±5–8 Jahre).</span></span>
-        <input id="ageOn" class="sw" type="checkbox">
-      </label>
-      <div class="range" id="ageRange">
-        Von
-        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="ageMin" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
-          <input id="ageMin" type="number" min="0" max="120" inputmode="numeric" aria-label="Mindestalter">
-          <button class="ib" type="button" data-step="1" data-for="ageMin" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
-        bis
-        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="ageMax" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
-          <input id="ageMax" type="number" min="0" max="120" inputmode="numeric" aria-label="Höchstalter">
-          <button class="ib" type="button" data-step="1" data-for="ageMax" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
-      </div>
-      <label class="item">
-        <span class="lead"><span class="ic" data-ic="hide"></span></span>
-        <span class="txt"><span class="tt">Ausblenden statt markieren</span><span class="st" style="display:block">Beiträge außerhalb des Alters ganz überspringen.</span></span>
-        <input id="ageHide" class="sw" type="checkbox">
-      </label>
-    <div class="card">
-      <div class="chead"><span class="lead"><span class="ic" data-ic="layers"></span></span><span class="tt">Im Hintergrund gescannt</span></div>
-      <div id="poolState" class="status">Wird geladen …</div>
-    </div>
-    <div class="sect">Geschmack</div>
-    <div class="card">
-      <div class="chead"><span class="lead"><span class="ic" data-ic="favorite"></span></span><span class="tt">Was die App gelernt hat</span></div>
-      <div id="tasteState" class="status">Wird geladen …</div>
-      <div class="btns"><button id="tasteReset" class="btn danger" type="button"><span class="ic" data-ic="restart"></span>Gelerntes zurücksetzen</button></div>
-    </div>
-    <div class="sect">Scanner</div>
-    <div class="card list">
-      <div class="item col perf">
-        <span class="lead"><span class="ic" data-ic="memory"></span></span>
-        <span class="txt"><span class="tt">Leistung</span>
-          <span class="st" style="display:block">CPU-Auslastung des Servers</span></span>
-        <span class="big" id="cpuPct">–</span>
-        <div style="flex-basis:100%">
-          <div class="meter" id="cpuMeter"><i style="width:0"></i></div>
-          <div class="st" id="wkState" style="color:var(--on-surf-v);font-size:13px">Wird geladen …</div>
-          <div id="wkTiles"></div>
-        </div>
-      </div>
-      <div class="item">
-        <span class="lead"><span class="ic" data-ic="layers"></span></span>
-        <span class="txt"><span class="tt">Gleichzeitig</span><span class="st" style="display:block">Medien parallel (1–12). Mehr ist schneller, belastet den Server stärker.</span></span>
-        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="wkN" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
-          <input id="wkN" type="number" min="1" max="12" inputmode="numeric" aria-label="Gleichzeitige Scans">
-          <button class="ib" type="button" data-step="1" data-for="wkN" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
-      </div>
-      <div class="item">
-        <span class="lead"><span class="ic" data-ic="splitscreen"></span></span>
-        <span class="txt"><span class="tt">Teile pro Video</span><span class="st" style="display:block">Video in Abschnitte zerlegen, die parallel laufen (1–16).</span></span>
-        <span class="stepper"><button class="ib" type="button" data-step="-1" data-for="wkParts" aria-label="weniger"><span class="ic" data-ic="remove"></span></button>
-          <input id="wkParts" type="number" min="1" max="16" inputmode="numeric" aria-label="Teile pro Video">
-          <button class="ib" type="button" data-step="1" data-for="wkParts" aria-label="mehr"><span class="ic" data-ic="add"></span></button></span>
-      </div>
-      <div class="item"><span class="txt"></span><button id="wkSave" class="btn tonal" type="button"><span class="ic" data-ic="check"></span>Übernehmen</button></div>
-    </div>
-    <div class="sect">Modus</div>
-    <div id="mode" class="seg" role="radiogroup" aria-label="Modus">
-      <button type="button" role="radio" data-v="pool"><span class="ic" data-ic="favorite"></span>Gescannt, für dich</button>
-      <button type="button" role="radio" data-v="live"><span class="ic" data-ic="public"></span>Live von Reddit</button>
-    </div>
-    <p class="help" id="modeHelp"></p>
-    <button id="modeToggleBtn" class="ib mi" type="button" role="menuitem" aria-label="Modus wechseln" title="Zwischen Gescannt und Live wechseln"><span class="ic" data-ic="public"></span><span class="ml">Gescannt / Live</span></button>
-</div>
 </body>
 </html>
