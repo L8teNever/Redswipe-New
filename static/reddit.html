@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="de">
 <head>
+<script>if (window.top !== window) document.documentElement.classList.add('embed');</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121011">
@@ -23,6 +24,8 @@
   [hidden] { display: none !important; }
   img { -webkit-touch-callout: none; -webkit-user-drag: none; }
 
+  html.embed .brand, html.embed .tabs, html.embed #bnav { display: none !important; }
+  html.embed main { padding-bottom: 40px !important; }
   header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: rgba(15,13,14,.88);
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1px solid var(--line); }
   .row { display: flex; align-items: center; gap: 8px; }
