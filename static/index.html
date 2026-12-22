@@ -1883,6 +1883,32 @@
       v.addEventListener('canplay', hideLoader, { once: true });
       v.addEventListener('error', hideLoader, { once: true });
 
+      // PimpBunny: Link kann hängen oder das Video ist weg. Zweimal neu holen, sonst raus aus dem Feed
+      if (/^\/api\/pb\/play/.test(m.url)) {
+        let tries = 0;
+        v.addEventListener('error', () => {
+          const s = v.closest('.post');
+          if (!s) return;
+          if (tries++ < 2) {
+            setTimeout(() => {
+              v.src = m.url + '&r=' + Date.now();
+              if (s.dataset.visible === '1') playVideo(v); else v.load();
+            }, 1200 * tries);
+            return;
+          }
+          if (s._since) {
+            // schon im Bild: Hinweis und weiter (nicht entfernen, sonst springt der Feed)
+            const msg = el('div', 'vid-loader');
+            msg.textContent = 'Video nicht verfügbar';
+            msg.style.cssText = 'left:50%;top:50%;transform:translate(-50%,-50%);opacity:1;width:auto;height:auto;padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font-size:14px;border:0;animation:none';
+            slide.appendChild(msg);
+            if (s.dataset.visible === '1') { if (autoOn) autoNext(s); else toast('Video nicht verfügbar, wisch weiter'); }
+          } else {
+            s.remove();
+          }
+        });
+      }
+
       // Reddit-Ton synchronisieren
       v.onplay = () => { const a = v._rs.audio; if (a) a.play().catch(() => {}); };
       v.onpause = () => { const a = v._rs.audio; if (a) a.pause(); };
