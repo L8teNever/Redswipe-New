@@ -84,30 +84,37 @@ async fn fetch(url: &str) -> Result<(Vec<Value>, Value), browser::BrowserError> 
         const cName = creator ? ((document.querySelector('h1') || {}).innerText || '').trim() : '';
         const extract = () => {
         const list = [];
-        const root = creator ? document.querySelector('#list_videos_model_video_list') : document;
-        if (!root) return list;
-        root.querySelectorAll('a[href*="/videos/"]').forEach(a => {
+        // Seite gibt es nicht (z. B. Seite 2 bei wenigen Videos): PimpBunny zeigt dann fremde Videos
+        if (/^page not found/i.test(document.title)) return list;
+        const cre = /^\/(onlyfans-creators|models|male-models)\/[^/]+/;
+        document.querySelectorAll('a[href*="/videos/"]').forEach(a => {
             const href = a.getAttribute('href');
             if (!href || href === '/videos/' || href.includes('/search/') || href.includes('/categories/')) return;
-            const m = href.match(/\/videos?\/([^/]+)/);
+            const m = href.match(/\/videos?\/([^/?#]+)/);
             if (!m) return;
             const img = a.querySelector('img');
             if (!img) return;
-            const card = a.closest('[class*="ui-card-video"]') || a.closest('.item, [class*="item"], [class*="video"], div') || a;
-            const title = (a.getAttribute('title') || img.getAttribute('alt') || a.innerText).trim();
-            const dur = (card.querySelector('[class*="duration"], [class*="time"], time') || {}).innerText || '';
+            // Kachel = größter Vorfahr, der nur dieses eine Video enthält
+            let card = a;
+            while (card.parentElement && card.parentElement !== document.body && card.parentElement.querySelectorAll('a[href*="/videos/"] img').length <= 1) card = card.parentElement;
+            const title = (a.getAttribute('title') || (a.querySelector('[title]') || {}).title || img.getAttribute('alt') || a.innerText).trim();
+            const dur = ((card.querySelector('[class*="duration"], [class*="time"], time') || {}).innerText || '').split('\n')[0];
             // Erster verlinkter Creator der Kachel (bei Collabs stehen mehrere da)
-            const ml = card.querySelector('[class*="related-models"] a[href]');
-            let uploader = ml ? ml.innerText : ((card.querySelector('[class*="model"], [class*="author"], a[href*="/models/"]') || {}).innerText || '');
-            let upath = '';
-            if (ml) { try { const pm = new URL(ml.href).pathname.match(/^\/(onlyfans-creators|models|male-models)\/[^/]+/); if (pm) upath = '/pb' + pm[0]; } catch (e) {} }
-            if (creator && cName) { uploader = cName; upath = cPath; }
+            const mls = [...card.querySelectorAll('a[href]')].map(x => { try { const pm = new URL(x.href, location.href).pathname.match(cre); return pm ? { a: x, path: '/pb' + pm[0] } : null; } catch (e) { return null; } }).filter(Boolean);
+            const named = mls.find(x => (x.a.innerText || '').trim()) || mls[0];
+            let uploader = named ? named.a.innerText : '';
+            let upath = named ? named.path : '';
+            if (creator && cName) {
+                // Creator-Seite: Empfehlungen anderer Creator weglassen
+                if (mls.length && !mls.some(x => x.path === cPath)) return;
+                uploader = cName; upath = cPath;
+            }
             const views = (card.querySelector('[class*="views"]') || {}).innerText || '';
             const attrUrl = (el, re) => { for (const at of el.attributes) { if (/^https?:\/\//.test(at.value) && re.test(at.value)) return at.value; } return ''; };
-            let thumb = attrUrl(img, /\.(jpe?g|webp|png)/i);
+            let thumb = attrUrl(img, /\.(jpe?g|webp|png|avif)/i);
             if (!thumb && img.src && !img.src.startsWith('data:')) thumb = img.src;
             let preview = attrUrl(a, /\.mp4/i) || attrUrl(img, /\.mp4/i);
-            if (!preview) { const pe = card.querySelector('[data-preview], [data-video], video'); if (pe) preview = attrUrl(pe, /\.mp4/i) || ''; }
+            if (!preview) { const pe = card.querySelector('[data-preview-url], [data-preview], [data-video], video'); if (pe) preview = attrUrl(pe, /\.mp4/i) || ''; }
             list.push({
                 key: 'pb:' + m[1],
                 title,
@@ -130,7 +137,7 @@ async fn fetch(url: &str) -> Result<(Vec<Value>, Value), browser::BrowserError> 
         // Bot-Sperre (Rechenaufgabe) abwarten: so lange prüfen, bis die Kacheln da sind
         let items = extract();
         // Creator-Seite hinter der letzten Seite: Überschrift da, aber keine Videoliste
-        for (let i = 0; i < 40 && !items.length && !(creator && cName && i > 6 && !document.querySelector('#list_videos_model_video_list')); i++) { await new Promise(r => setTimeout(r, 500)); items = extract(); }
+        for (let i = 0; i < 40 && !items.length && !(creator && cName && i > 6) && !/^page not found/i.test(document.title); i++) { await new Promise(r => setTimeout(r, 500)); items = extract(); }
         // Vorschaubilder liegen hinter der Bot-Sperre: im Browser holen, verkleinern und einbetten
         const shrink = async (it) => {
             if (!it.thumb) return;
@@ -147,14 +154,15 @@ async fn fetch(url: &str) -> Result<(Vec<Value>, Value), browser::BrowserError> 
         const queue = items.slice();
         await Promise.all(Array.from({ length: 6 }, async () => { for (let it; (it = queue.shift());) await shrink(it); }));
         const info = {};
-        if (creator) {
+        if (creator && !/^page not found/i.test(document.title)) {
             info.name = ((document.querySelector('h1') || {}).innerText || '').trim();
             const av = document.querySelector('img[src*="/contents/models/"]');
             if (av) { const x = { thumb: av.getAttribute('src') || '' }; await shrink(x); info.avatar = x.thumb; }
             const n = (document.body.innerText.match(/(\d[\d.,]*)\s*\n?\s*Videos?\b/i) || [])[1];
             if (n) info.stats = [{ l: 'Videos', v: n }];
         }
-        return { ok: true, items, info, title: document.title };
+        const notfound = /^page not found/i.test(document.title);
+        return { ok: true, items, info, notfound, title: document.title };
     })()"#;
 
     let _permit = PAGES.acquire().await.map_err(|e| browser::BrowserError::Failed(e.to_string()))?;
@@ -165,7 +173,7 @@ async fn fetch(url: &str) -> Result<(Vec<Value>, Value), browser::BrowserError> 
         items = v["items"].as_array().cloned().unwrap_or_default();
         info = v["info"].clone();
         // Creator-Seite hinter der letzten Seite ist leer: kein zweiter Versuch
-        if !items.is_empty() || info["name"].as_str().is_some_and(|n| !n.is_empty()) {
+        if !items.is_empty() || v["notfound"].as_bool() == Some(true) || info["name"].as_str().is_some_and(|n| !n.is_empty()) {
             break;
         }
     }
@@ -435,4 +443,104 @@ pub async fn subs_feed(page: u32) -> Result<Vec<Value>, browser::BrowserError> {
         }
     }
     Ok(out)
+}
+
+// ---------- Shorts: kurze Videos aus Kategorien und von gefolgten Creatorn ----------
+
+/// Kategorien von PimpBunny (Slug, Name), Stand Dezember 2026.
+pub const CATEGORIES: &[(&str, &str)] = &[
+    ("4k", "4K"), ("anal", "Anal"), ("asian", "Asian"), ("bbc", "BBC"), ("bdsm", "BDSM"), ("big-boobs", "Big Boobs"),
+    ("bizarre-porn", "Bizarre"), ("blowjob", "Blowjob"), ("bunnies", "Bunnies"), ("bwc", "BWC"), ("cosplay", "Cosplay"),
+    ("deep-throat", "Deep Throat"), ("double-penetration", "Double Penetration"), ("exclusive", "Exclusive"), ("feet", "Feet"),
+    ("fetish", "Fetish"), ("gang-bang", "Gang Bang"), ("latina", "Latina"), ("lesbian", "Lesbian"),
+    ("masturbation", "Masturbation"), ("milf", "MILF"), ("outdoor", "Outdoor"), ("pawg", "PAWG"), ("petite", "Petite"),
+    ("seduction", "Seduction"), ("sex", "Sex"), ("striptease", "Striptease"), ("teen", "Teen"), ("threesome", "Threesome"),
+];
+
+/// Länge „mm:ss“ oder „h:mm:ss“ in Sekunden.
+pub fn dur_secs(s: &str) -> Option<u32> {
+    let parts: Vec<u32> = s.split_whitespace().next()?.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    match parts.as_slice() {
+        [m, s] => Some(m * 60 + s),
+        [h, m, s] => Some(h * 3600 + m * 60 + s),
+        _ => None,
+    }
+}
+
+/// Videos bis `max` Sekunden. PimpBunny filtert grob in Minuten-Stufen (0, 1, 5 …), genau wird hier nachgefiltert.
+fn short_only(items: Vec<Value>, max: u32) -> Vec<Value> {
+    items
+        .into_iter()
+        .filter(|it| dur_secs(it["duration"].as_str().unwrap_or("")).is_some_and(|d| d > 0 && d <= max))
+        .filter(|it| solo_title(it["title"].as_str().unwrap_or("")))
+        .collect()
+}
+
+/// Shorts zeigen nur Solo-Videos: Titel mit Sex, Männern oder Penis fliegen raus.
+/// Ganze Wörter aus `BLOCK_WORDS`, Wortanfänge aus `BLOCK_PREFIX`.
+const BLOCK_WORDS: &[&str] = &[
+    "sex", "cock", "cocks", "dick", "dicks", "penis", "bj", "suck", "sucks", "sucking", "sucked", "cum", "cums", "cumming", "cumshot",
+    "facial", "anal", "ride", "rides", "riding", "rode", "cowgirl", "doggy", "doggystyle", "missionary", "handjob", "titjob", "boobjob",
+    "footjob", "bbc", "bwc", "threesome", "gangbang", "boyfriend", "bf", "husband", "guy", "guys", "man", "men", "couple", "pounded",
+    "drilled", "railed", "banged", "bang", "load", "sperm", "jizz", "swallow", "swallows", "creampie", "throat", "deepthroat", "pov",
+    "stepdad", "daddy", "neighbor", "plumber", "teacher", "boss", "friend", "roommate", "bull", "cuckold", "hardcore", "rough", "mouth",
+];
+const BLOCK_PREFIX: &[&str] = &["fuck", "blowjob", "penetrat", "stepbro", "stepson", "creampie", "cumshot", "gangbang", "threesom", "facefuck", "throatfuck"];
+
+fn solo_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    !t.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| BLOCK_WORDS.contains(&w) || BLOCK_PREFIX.iter().any(|p| w.starts_with(p)))
+}
+
+/// Eine Seite einer Kategorie mit Videos bis 1 Minute.
+pub async fn category_shorts(slug: &str, page: u32) -> Result<Vec<Value>, browser::BrowserError> {
+    if !CATEGORIES.iter().any(|(s, _)| *s == slug) {
+        return Ok(vec![]);
+    }
+    let url = if page <= 1 {
+        format!("https://pimpbunny.com/categories/{slug}/?duration=0%3B1")
+    } else {
+        format!("https://pimpbunny.com/categories/{slug}/{page}/?duration=0%3B1")
+    };
+    Ok(short_only(fetch(&url).await?.0, 60))
+}
+
+/// Eine Seite eines Creators mit Videos bis 3 Minuten.
+pub async fn creator_shorts(path: &str, page: u32) -> Result<Vec<Value>, browser::BrowserError> {
+    if !valid_user_path(path) {
+        return Ok(vec![]);
+    }
+    let site = path.trim_start_matches("/pb");
+    let url = if page <= 1 {
+        format!("https://pimpbunny.com{site}/?duration=0%3B5")
+    } else {
+        format!("https://pimpbunny.com{site}/{page}/?duration=0%3B5")
+    };
+    Ok(short_only(fetch(&url).await?.0, 180))
+}
+
+/// Creator, denen gefolgt wird (Name, Pfad), nur mit bekannter Creator-Seite.
+pub fn sub_paths() -> Vec<(String, String)> {
+    let Ok(db) = db() else { return vec![] };
+    let Ok(c) = db.lock() else { return vec![] };
+    let Ok(mut st) = c.prepare("SELECT label, path FROM subs ORDER BY ts DESC") else { return vec![] };
+    let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return vec![] };
+    rows.filter_map(|r| r.ok()).filter(|(_, p)| valid_user_path(p)).collect()
+}
+
+/// Kachel merken, damit Folgen/Like die Creator-Angaben auch ohne Listen-Zwischenspeicher finden.
+pub fn remember_item(item: &Value) {
+    let Some(key) = item["key"].as_str() else { return };
+    if let Ok(mut g) = CACHE.lock() {
+        let m = g.get_or_insert_with(HashMap::new);
+        let e = m.entry("shorts:".into()).or_insert_with(|| (Instant::now(), Vec::new()));
+        e.0 = Instant::now();
+        e.1.retain(|it| it["key"].as_str() != Some(key));
+        e.1.push(item.clone());
+        if e.1.len() > 300 {
+            e.1.remove(0);
+        }
+    }
 }

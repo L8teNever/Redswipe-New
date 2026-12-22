@@ -738,8 +738,8 @@ pub async fn media(headers: HeaderMap, Query(q): Query<MediaQuery>) -> Response 
     if !allowed(&url) {
         return err(StatusCode::FORBIDDEN, "Host nicht erlaubt");
     }
-    // PimpBunny: `get_file`-Links (Vorschau-Clips) sind für den Server gesperrt, der Browser löst sie auf
-    let url = if url.host_str() == Some("pimpbunny.com") && url.path().starts_with("/get_file/") {
+    // PimpBunny: `get_file`-/`get_video`-Links sind für den Server gesperrt, der Browser löst sie auf
+    let url = if url.host_str() == Some("pimpbunny.com") && (url.path().starts_with("/get_file/") || url.path().starts_with("/get_video/")) {
         match crate::pb::resolve_file(url.as_str()).await.ok().and_then(|u| Url::parse(&u).ok()).filter(allowed) {
             Some(u) => u,
             None => return err(StatusCode::BAD_GATEWAY, "Vorschau nicht ladbar"),
@@ -1160,3 +1160,37 @@ mod tests {
     }
 }
 
+
+#[derive(Deserialize)]
+pub struct PbPlayQuery {
+    key: Option<String>,
+}
+
+/// Shorts: PimpBunny-Video erst beim Abspielen auflösen (höchstens 720p) und auf `/api/ph/media` weiterleiten.
+pub async fn pb_play(Query(q): Query<PbPlayQuery>) -> Response {
+    let Some(slug) = q.key.as_deref().map(|k| k.trim_start_matches("pb:")).filter(|k| valid_key(&format!("pb:{k}"))).map(str::to_string) else {
+        return err(StatusCode::BAD_REQUEST, "Ungültiger Video-Schlüssel");
+    };
+    let v = match crate::pb::video(&slug).await {
+        Ok(v) => v,
+        Err(e) => return browser_failed(e),
+    };
+    let sources = v["sources"].as_array().cloned().unwrap_or_default();
+    // Absteigend sortiert: erste Quelle bis 720p, sonst die kleinste
+    let pick = sources.iter().find(|s| s["q"].as_u64().is_some_and(|q| q > 0 && q <= 720)).or_else(|| sources.last());
+    let Some(url) = pick.and_then(|s| s["url"].as_str()) else {
+        return err(StatusCode::BAD_GATEWAY, "PimpBunny hat kein Video geliefert");
+    };
+    let target = match Url::parse(url) {
+        Ok(u) if u.host_str() == Some("pimpbunny.com") && (u.path().starts_with("/get_video/") || u.path().starts_with("/get_file/")) => {
+            crate::pb::resolve_file(url).await.unwrap_or_else(|_| url.to_string())
+        }
+        _ => url.to_string(),
+    };
+    Response::builder()
+        .status(StatusCode::TEMPORARY_REDIRECT)
+        .header(header::LOCATION, format!("/api/ph/media?u={}", urlencoding::encode(&target)))
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}

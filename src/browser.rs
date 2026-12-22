@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
+#[derive(Debug)]
 pub enum BrowserError {
     /// Browser nicht erreichbar oder nicht eingerichtet: Aufrufer darf auf den Cookie-Weg zurückfallen.
     Unavailable(String),
@@ -336,7 +337,7 @@ async fn run_pb_video(addr: &str, id: &str, _page_url: &str) -> Result<Value, Br
             &mut ws,
             n,
             "Runtime.evaluate",
-            json!({"expression": "!!(window.kvsplayer && window.kvsplayer.kt_player && window.kvsplayer.kt_player.conf && window.kvsplayer.kt_player.conf.video_url)", "returnByValue": true}),
+            json!({"expression": "!!((window.kvsplayer && window.kvsplayer.kt_player && window.kvsplayer.kt_player.conf && window.kvsplayer.kt_player.conf.video_url) || [...document.querySelectorAll('astro-island[props]')].some(x => x.getAttribute('props').includes('\\\"sources\\\"')))", "returnByValue": true}),
         )
         .await?;
         n += 1;
@@ -349,24 +350,51 @@ async fn run_pb_video(addr: &str, id: &str, _page_url: &str) -> Result<Value, Br
         sleep(Duration::from_millis(500)).await;
     }
 
+    // Neue Seite (seit Ende 2026): Quellen stehen in den Props des Players (Astro-Insel);
+    // alte Seite: KVS-Player mit `video_url`, `video_alt_url` …
     let expr = r#"(()=>{
+        const de = v => {
+            if (Array.isArray(v)) { const [t, x] = v; return t === 1 ? x.map(de) : de(x); }
+            if (v && typeof v === 'object') { const o = {}; for (const k in v) o[k] = de(v[k]); return o; }
+            return v;
+        };
+        let props = null;
+        const isl = [...document.querySelectorAll('astro-island[props]')].find(x => x.getAttribute('props').includes('"sources"'));
+        if (isl) { try { props = de(JSON.parse(isl.getAttribute('props'))); } catch (e) {} }
         const conf = (window.kvsplayer && window.kvsplayer.kt_player && window.kvsplayer.kt_player.conf) || {};
-        const items = [
-            { q: 360, u: conf.video_url },
-            { q: 480, u: conf.video_alt_url },
-            { q: 720, u: conf.video_alt_url2 },
-            { q: 1080, u: conf.video_alt_url3 },
-            { q: 1440, u: conf.video_alt_url4 }
-        ].filter(x => x.u);
+        let items = [];
+        if (props && Array.isArray(props.sources)) {
+            items = props.sources.filter(s => s && s.src).map(s => ({ q: parseInt(s.name, 10) || 0, u: s.src }));
+        } else {
+            items = [
+                { q: 360, u: conf.video_url },
+                { q: 480, u: conf.video_alt_url },
+                { q: 720, u: conf.video_alt_url2 },
+                { q: 1080, u: conf.video_alt_url3 },
+                { q: 1440, u: conf.video_alt_url4 }
+            ].filter(x => x.u);
+        }
+        // Creator: erster Creator-Link außerhalb der Video-Kacheln (Empfehlungen haben eigene Creator-Links)
+        const model = (() => {
+            const re = /^\/(onlyfans-creators|models|male-models)\/[^/]+/;
+            // Neues Layout: Creator des Videos stehen im Kopfbereich (heading-panel), Kacheln haben eigene _models_-Listen
+            const head = [...document.querySelectorAll('[class*="heading-panel"] a[href]')];
+            const links = (head.length ? head : [...document.querySelectorAll('[class*="pages-view-video-model-title"] a[href], [class*="pages-view-video-models"] a[href], a[href]')]
+                .filter(a => !a.closest('[class*="_models_"], [class*="ui-card-video"], header, nav, footer')))
+                .map(a => { try { const m = new URL(a.href, location.href).pathname.match(re); return m ? { a, path: m[0] } : null; } catch (e) { return null; } })
+                .filter(Boolean);
+            if (!links.length) return null;
+            const path = links[0].path;
+            const named = links.find(x => x.path === path && (x.a.innerText || '').trim());
+            const img = links[0].a.querySelector('img');
+            const name = named ? named.a.innerText.trim() : ((img && img.alt) || '').trim();
+            return { name, path: '/pb' + path };
+        })();
+        const h1 = ((document.querySelector('h1') || {}).innerText || '').trim();
         return {
-            title: (conf.video_title || document.title || '').trim(),
+            title: (conf.video_title || h1 || document.title.replace(/\s*\|\s*PimpBunny\s*$/i, '') || '').trim(),
             uploader: (conf.video_models || '').trim(),
-            model: (() => {
-                const a = document.querySelector('[class*="pages-view-video-model-title"] a[href], [class*="pages-view-video-models"] a[href*="/onlyfans-creators/"], [class*="pages-view-video-models"] a[href*="/models/"]');
-                if (!a) return null;
-                const m = new URL(a.href, location.href).pathname.match(/^\/(onlyfans-creators|models|male-models)\/[^/]+/);
-                return m ? { name: a.innerText.trim(), path: '/pb' + m[0] } : null;
-            })(),
+            model,
             items: items.map(it => ({ q: it.q, u: it.u }))
         };
     })()"#;
@@ -403,7 +431,8 @@ async fn run_pb_video(addr: &str, id: &str, _page_url: &str) -> Result<Value, Br
             let u = u.find("https://").map(|i| &u[i..])?;
             // Qualität steht im Dateinamen (…_1080p.mp4), sonst gilt der Platz in der Liste
             let named = u.split(".mp4").next().and_then(|a| a.rsplit('_').next()).and_then(|a| a.strip_suffix('p')).and_then(|a| a.parse::<u64>().ok());
-            Some(json!({ "q": named.unwrap_or_else(|| it["q"].as_u64().unwrap_or(0)), "url": u }))
+            let q = it["q"].as_u64().filter(|q| *q > 0).or(named).unwrap_or(0);
+            Some(json!({ "q": q, "url": u }))
         })
         .collect();
     sources.sort_by_key(|s| std::cmp::Reverse(s["q"].as_u64().unwrap_or(0)));
@@ -419,7 +448,7 @@ async fn run_pb_video(addr: &str, id: &str, _page_url: &str) -> Result<Value, Br
 }
 
 /// Folgt einer Weiterleitung im Server-Browser und gibt die Zieladresse zurück
-/// (PimpBunny: `get_file`-Links führen auf den Speicher-Server, den der Server direkt laden darf).
+/// (PimpBunny: `get_file`-/`get_video`-Links führen auf den Speicher-Server, den der Server direkt laden darf).
 pub async fn resolve_redirect(url: &str) -> Result<String, BrowserError> {
     let Some(b) = base() else {
         return Err(BrowserError::Unavailable("BROWSER_CDP nicht gesetzt".into()));

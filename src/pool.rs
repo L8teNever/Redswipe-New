@@ -72,6 +72,17 @@ struct Store {
     rg_niches: Vec<String>,
     #[serde(default)]
     rg_pages: HashMap<String, u32>,
+    /// PimpBunny in Shorts: an/aus, Kategorien (Videos bis 1 min), gefolgte Creator (bis 3 min) und Seite je Quelle.
+    #[serde(default)]
+    pb_init: bool,
+    #[serde(default)]
+    pb_on: bool,
+    #[serde(default)]
+    pb_cats: Vec<String>,
+    #[serde(default)]
+    pb_subs_off: bool,
+    #[serde(default)]
+    pb_pages: HashMap<String, u32>,
     #[serde(skip)]
     seen_set: HashSet<String>,
     #[serde(skip)]
@@ -99,6 +110,10 @@ fn store() -> &'static Mutex<Store> {
             s.rg_init = true;
             s.rg_on = true;
             s.rg_niches = redgifs::DEFAULT_NICHES.iter().map(|x| x.to_string()).collect();
+        }
+        if !s.pb_init {
+            s.pb_init = true;
+            s.pb_cats = vec!["big-boobs".into()];
         }
         s.seen_set = s.seen.iter().cloned().collect();
         Mutex::new(s)
@@ -615,4 +630,227 @@ pub async fn rg_set(Json(r): Json<RgReq>) -> Response {
     wake().notify_one();
     tokio::task::spawn_blocking(save_if_dirty);
     rg_get().await
+}
+
+// ---------- PimpBunny in Shorts ----------
+
+/// Warteschlange fertiger Kacheln (Kachel, Herkunft) und ob gerade nachgeladen wird.
+static PB_QUEUE: Mutex<Vec<(Value, String)>> = Mutex::new(Vec::new());
+static PB_FILLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Höchstens so viele PimpBunny-Videos je Feed-Seite.
+const PB_PER_PAGE: usize = 6;
+
+/// Beitrags-ID aus dem Video-Schlüssel (nur Buchstaben, Ziffern, `_`, damit „gesehen“ sie annimmt).
+fn pb_id(slug: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in slug.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("pb_{h:016x}")
+}
+
+fn rand_index(n: usize) -> usize {
+    let r = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as usize / 1000);
+    if n == 0 { 0 } else { r % n }
+}
+
+/// Kachel als Shorts-Beitrag. Das Video wird erst beim Abspielen über `/api/pb/play` aufgelöst.
+fn pb_post(it: &Value, via: &str) -> Option<crate::Post> {
+    let slug = it["key"].as_str()?.strip_prefix("pb:")?.to_string();
+    if slug.is_empty() || slug.len() > 120 || !slug.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return None;
+    }
+    let thumb = it["thumb"].as_str().unwrap_or("");
+    let poster = (thumb.starts_with("data:image/") || thumb.starts_with("https://")).then(|| thumb.to_string());
+    Some(crate::Post {
+        id: pb_id(&slug),
+        title: it["title"].as_str().unwrap_or_default().chars().take(300).collect(),
+        subreddit: via.to_string(),
+        author: it["uploader"].as_str().unwrap_or_default().to_string(),
+        score: 0,
+        comments: 0,
+        permalink: format!("https://pimpbunny.com/videos/{slug}/"),
+        nsfw: true,
+        flair: String::new(),
+        text: String::new(),
+        vote: "none",
+        origin: "pimpbunny",
+        extra: json!({
+            "key": format!("pb:{slug}"), "upath": it["upath"], "dur": crate::pb::dur_secs(it["duration"].as_str().unwrap_or("")),
+        }),
+        media: vec![crate::Media {
+            kind: "video",
+            url: format!("/api/pb/play?key={}", urlencoding::encode(&slug)),
+            poster,
+            width: None,
+            height: None,
+            audio: Vec::new(),
+            src: String::new(),
+        }],
+    })
+}
+
+/// Live-Feed: bis zu sechs kurze PimpBunny-Videos aus der Warteschlange, ohne schon Gesehenes.
+/// Nachgeladen wird im Hintergrund, damit der Feed nicht auf den Server-Browser wartet.
+pub fn live_pimpbunny() -> Vec<crate::Post> {
+    if !lock().pb_on {
+        return Vec::new();
+    }
+    let taken: Vec<(Value, String)> = {
+        let mut q = PB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        q.retain(|(it, _)| it["key"].as_str().and_then(|k| k.strip_prefix("pb:")).is_some_and(|k| !is_seen(&pb_id(k))));
+        let n = q.len().min(PB_PER_PAGE);
+        q.drain(..n).collect()
+    };
+    if PB_QUEUE.lock().map_or(0, |q| q.len()) < PB_PER_PAGE * 2 {
+        pb_refill_soon();
+    }
+    let posts: Vec<crate::Post> = taken.iter().filter_map(|(it, via)| pb_post(it, via)).collect();
+    // Creator-Angaben merken (Folgen) und die Videos schon einmal auflösen, eines nach dem anderen
+    let slugs: Vec<String> = taken.iter().filter_map(|(it, _)| it["key"].as_str().and_then(|k| k.strip_prefix("pb:")).map(String::from)).collect();
+    for (it, _) in &taken {
+        crate::pb::remember_item(it);
+    }
+    if !slugs.is_empty() {
+        tokio::spawn(async move {
+            for s in slugs {
+                let _ = crate::pb::video(&s).await;
+            }
+        });
+    }
+    posts
+}
+
+fn pb_refill_soon() {
+    if PB_FILLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async {
+        pb_refill().await;
+        PB_FILLING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+/// Eine Seite aus einer zufälligen Kategorie und eine von einem zufälligen gefolgten Creator holen.
+async fn pb_refill() {
+    let (on, cats, subs_on, mut pages) = {
+        let s = lock();
+        (s.pb_on, s.pb_cats.clone(), !s.pb_subs_off, s.pb_pages.clone())
+    };
+    if !on {
+        return;
+    }
+    let creators = if subs_on { crate::pb::sub_paths() } else { Vec::new() };
+    let cat_keys: Vec<String> = cats.iter().map(|c| format!("c:{c}")).collect();
+    let user_keys: Vec<String> = creators.iter().map(|(_, p)| format!("u:{p}")).collect();
+    // Alle Seiten einer Art durch: wieder von vorn
+    for keys in [&cat_keys, &user_keys] {
+        if !keys.is_empty() && keys.iter().all(|k| pages.get(k) == Some(&0)) {
+            for k in keys {
+                pages.remove(k);
+            }
+        }
+    }
+    let open = |keys: &[String], pages: &HashMap<String, u32>| keys.iter().filter(|k| pages.get(*k) != Some(&0)).cloned().collect::<Vec<_>>();
+    let oc = open(&cat_keys, &pages);
+    let ou = open(&user_keys, &pages);
+    let cat = (!oc.is_empty()).then(|| oc[rand_index(oc.len())].clone());
+    let usr = (!ou.is_empty()).then(|| ou[rand_index(ou.len()).wrapping_add(1) % ou.len()].clone());
+    let cat_page = cat.as_ref().map_or(1, |k| pages.get(k).copied().unwrap_or(1));
+    let usr_page = usr.as_ref().map_or(1, |k| pages.get(k).copied().unwrap_or(1));
+    let fc = async {
+        match &cat {
+            Some(k) => Some(crate::pb::category_shorts(k.trim_start_matches("c:"), cat_page).await),
+            None => None,
+        }
+    };
+    let fu = async {
+        match &usr {
+            Some(k) => Some(crate::pb::creator_shorts(k.trim_start_matches("u:"), usr_page).await),
+            None => None,
+        }
+    };
+    let (rc, ru) = tokio::join!(fc, fu);
+    let mut lists: Vec<(Vec<Value>, String)> = Vec::new();
+    for (key, page, res) in [(cat, cat_page, rc), (usr, usr_page, ru)] {
+        let (Some(key), Some(res)) = (key, res) else { continue };
+        match res {
+            Ok(items) => {
+                // Leere Seite = Ende der Liste (die Kurzfilter liefern oft nur wenige Seiten)
+                pages.insert(key.clone(), if items.is_empty() { 0 } else { page + 1 });
+                let via = if let Some(c) = key.strip_prefix("c:") {
+                    let name = crate::pb::CATEGORIES.iter().find(|(s, _)| *s == c).map_or(c, |(_, n)| n);
+                    format!("PimpBunny #{name}")
+                } else {
+                    "PimpBunny · gefolgt".to_string()
+                };
+                lists.push((items, via));
+            }
+            Err(e) => eprintln!("Shorts: PimpBunny {key} nicht ladbar: {e:?}"),
+        }
+    }
+    {
+        let mut s = lock();
+        s.pb_pages = pages;
+        s.dirty = true;
+    }
+    tokio::task::spawn_blocking(save_if_dirty);
+    // Abwechselnd einreihen, ohne Doppelte und Gesehenes
+    let mut q = PB_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut have: HashSet<String> = q.iter().filter_map(|(it, _)| it["key"].as_str().map(String::from)).collect();
+    let longest = lists.iter().map(|(l, _)| l.len()).max().unwrap_or(0);
+    for i in 0..longest {
+        for (l, via) in &lists {
+            let Some(it) = l.get(i) else { continue };
+            let Some(k) = it["key"].as_str() else { continue };
+            if is_seen(&pb_id(k.trim_start_matches("pb:"))) || !have.insert(k.to_string()) {
+                continue;
+            }
+            q.push((it.clone(), via.clone()));
+        }
+    }
+    q.truncate(200);
+}
+
+fn pb_value(s: &Store) -> Value {
+    let following: Vec<String> = crate::pb::sub_paths().into_iter().map(|(n, _)| n).collect();
+    json!({
+        "on": s.pb_on, "cats": s.pb_cats, "subs": !s.pb_subs_off,
+        "categories": crate::pb::CATEGORIES.iter().map(|(slug, name)| json!({ "slug": slug, "name": name })).collect::<Vec<_>>(),
+        "following": following,
+    })
+}
+
+pub async fn pb_get() -> Response {
+    let v = pb_value(&lock());
+    Json(v).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct PbReq {
+    on: bool,
+    cats: Vec<String>,
+    subs: bool,
+}
+
+pub async fn pb_set(Json(r): Json<PbReq>) -> Response {
+    let cats: Vec<String> = crate::pb::CATEGORIES.iter().map(|(s, _)| s.to_string()).filter(|s| r.cats.contains(s)).collect();
+    {
+        let mut s = lock();
+        s.pb_on = r.on;
+        if s.pb_cats != cats {
+            s.pb_pages.retain(|k, _| !k.starts_with("c:"));
+            s.pb_cats = cats;
+        }
+        s.pb_subs_off = !r.subs;
+        s.dirty = true;
+    }
+    // Neue Auswahl: Warteschlange neu füllen
+    PB_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    if r.on {
+        pb_refill_soon();
+    }
+    tokio::task::spawn_blocking(save_if_dirty);
+    pb_get().await
 }

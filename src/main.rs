@@ -163,6 +163,7 @@ async fn main() {
         .route("/api/taste/reset", post(taste::reset))
         .route("/api/pool", post(pool::next).layer(DefaultBodyLimit::max(64 * 1024)))
         .route("/api/pool/stats", get(pool::stats))
+        .route("/api/pool/pimpbunny", get(pool::pb_get).post(pool::pb_set).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/api/pool/redgifs", get(pool::rg_get).post(pool::rg_set).layer(DefaultBodyLimit::max(8 * 1024)))
         .route("/api/redgifs/clip", get(rg_clip))
         .route("/api/pool/seen", post(pool::seen).layer(DefaultBodyLimit::max(1024)))
@@ -174,6 +175,7 @@ async fn main() {
         .route("/api/ph/list", get(ph::list))
         .route("/api/ph/video", get(ph::video))
         .route("/api/ph/media", get(ph::media))
+        .route("/api/pb/play", get(ph::pb_play))
         .route("/api/ph/favthumb", get(ph::fav_thumb))
         .route("/api/ph/state", get(ph::state))
         .route("/api/ph/people", get(ph::people))
@@ -226,6 +228,19 @@ fn mix_in(posts: &mut Vec<Post>, extra: Vec<Post>) {
     *posts = out;
 }
 
+/// Zwei Listen abwechselnd zusammenführen (RedGIFs und PimpBunny).
+fn interleave_posts(a: Vec<Post>, b: Vec<Post>) -> Vec<Post> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => break,
+            (x, y) => out.extend(x.into_iter().chain(y)),
+        }
+    }
+    out
+}
+
 async fn feed(State(st): State<AppState>, Query(p): Query<FeedQuery>) -> Response {
     if p.q.as_deref().map(str::trim) == Some("likes") {
         return likes_feed(&st, p.after).await;
@@ -258,7 +273,9 @@ async fn feed(State(st): State<AppState>, Query(p): Query<FeedQuery>) -> Respons
             posts.retain(|p| !pool::is_seen(&p.id));
             // Ohne Scanner gibt es keinen Vorrat: RedGIFs-Nischen direkt in die Live-Seite mischen
             if !scan::enabled() {
-                mix_in(&mut posts, pool::live_redgifs(&st).await);
+                let rg = pool::live_redgifs(&st).await;
+                let pb = pool::live_pimpbunny();
+                mix_in(&mut posts, interleave_posts(rg, pb));
             }
             scan::enqueue_posts(&st, &posts);
             Json(FeedResponse { posts, after }).into_response()

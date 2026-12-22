@@ -263,6 +263,8 @@
   .chipbtn:active { transform: scale(.95); }
   .chipbtn .ic { color: var(--p); }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chipbtn.on { background: var(--primary, #ff4500); border-color: transparent; color: #fff; }
+  .chipbtn.on .ic { color: #fff; }
 
   /* ---------- Bottom-Sheets / Einstellungen ---------- */
   .sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.5);
@@ -458,6 +460,23 @@
         <button id="rgSave" class="btn tonal" type="button"><span class="ic" data-ic="check"></span>Übernehmen</button>
         <button id="rgDefault" class="btn text" type="button"><span class="ic" data-ic="restart"></span>Standard-Liste</button>
       </div>
+    </div>
+
+    <div class="sect">PimpBunny</div>
+    <div class="card">
+      <label class="chead" style="cursor:pointer">
+        <span class="lead"><span class="ic" data-ic="play"></span></span>
+        <span class="tt" style="flex:1">PimpBunny mischen</span>
+        <input id="pbOn" class="sw" type="checkbox">
+      </label>
+      <p>Mischt kurze PimpBunny-Videos in den Feed: aus den gewählten Kategorien nur Videos bis 1 Minute.</p>
+      <div id="pbCats" class="chips" style="margin:4px 0 12px"></div>
+      <label class="chead" style="cursor:pointer">
+        <span class="lead"><span class="ic" data-ic="person_check"></span></span>
+        <span class="tt" style="flex:1">Gefolgte Creator (bis 3 Minuten)</span>
+        <input id="pbSubs" class="sw" type="checkbox">
+      </label>
+      <p id="pbFollow">Videos von PimpBunny-Creatorn, denen du folgst, bis 3 Minuten lang. Folgen geht direkt am Video über den Personen-Knopf.</p>
     </div>
 
 
@@ -796,7 +815,7 @@
   $('#rdOut').addEventListener('click', () => rdCall('DELETE'));
 
   function openSettings(focusEl) {
-    openSheet(vpn); setMsg(vpnMsg, ''); setMsg(rdMsg, ''); vpnRefresh(); rdRefresh(); tasteRefresh(); loadTick(); poolRefresh(); rgLoad();
+    openSheet(vpn); setMsg(vpnMsg, ''); setMsg(rdMsg, ''); vpnRefresh(); rdRefresh(); tasteRefresh(); loadTick(); poolRefresh(); rgLoad(); pbLoad();
     syncAgeForm();
     if (focusEl) setTimeout(() => focusEl.scrollIntoView({ block: 'center', behavior: 'smooth' }), 120);
   }
@@ -1759,6 +1778,44 @@
   $('#rgOn').addEventListener('change', rgSave);
   $('#rgSave').addEventListener('click', rgSave);
   $('#rgDefault').addEventListener('click', () => { $('#rgNiches').value = rgDefaults.join(', '); rgSave(); });
+  // PimpBunny in Shorts: Kategorien (bis 1 min) und gefolgte Creator (bis 3 min)
+  let pbCats = new Set();
+  function pbPaint(d) {
+    $('#pbOn').checked = !!d.on;
+    $('#pbSubs').checked = !!d.subs;
+    pbCats = new Set(d.cats || []);
+    const box = $('#pbCats');
+    box.replaceChildren();
+    for (const c of d.categories || []) {
+      const b = el('button', 'chipbtn' + (pbCats.has(c.slug) ? ' on' : ''), c.name);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        if (pbCats.has(c.slug)) pbCats.delete(c.slug); else pbCats.add(c.slug);
+        b.classList.toggle('on', pbCats.has(c.slug));
+        clearTimeout(pbSaveTimer);
+        pbSaveTimer = setTimeout(pbSave, 700);
+      });
+      box.appendChild(b);
+    }
+    const f = d.following || [];
+    $('#pbFollow').textContent = 'Videos von PimpBunny-Creatorn, denen du folgst, bis 3 Minuten lang. Folgen geht direkt am Video über den Personen-Knopf.'
+      + (f.length ? ` Du folgst: ${f.join(', ')}.` : ' Du folgst noch niemandem.');
+  }
+  let pbSaveTimer = 0;
+  async function pbLoad() {
+    try { pbPaint(await (await fetch('/api/pool/pimpbunny')).json()); } catch { /* später */ }
+  }
+  async function pbSave() {
+    try {
+      const r = await fetch('/api/pool/pimpbunny', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on: $('#pbOn').checked, cats: [...pbCats], subs: $('#pbSubs').checked }) });
+      const d = await r.json();
+      pbPaint(d);
+      toast(d.on ? `PimpBunny an: ${(d.cats || []).length} Kategorien${d.subs ? ' + Gefolgte' : ''}` : 'PimpBunny aus', 'check_circle');
+    } catch { toast('Speichern fehlgeschlagen', 'error'); }
+  }
+  $('#pbOn').addEventListener('change', pbSave);
+  $('#pbSubs').addEventListener('change', pbSave);
   async function poolRefresh() {
     try {
       const d = await (await fetch('/api/pool/stats')).json();
@@ -1984,6 +2041,41 @@
     b.appendChild(icon(ic));
     return b;
   }
+  // PimpBunny-Creator folgen (gespeichert auf dem Server, wie im PimpBunny-Reiter)
+  const pbFollowState = {};
+  function pbFollowBtn(p) {
+    const key = (p.extra && p.extra.key) || '';
+    const meta = { uploader: p.author || '', upath: (p.extra && p.extra.upath) || '', title: p.title || '' };
+    const fb = railBtn('follow', 'person_add', 'Creator folgen');
+    let name = p.author || '';
+    const paint = () => {
+      const on = !!pbFollowState[key];
+      fb.classList.toggle('on', on);
+      setIc(fb, on ? 'person_check' : 'person_add');
+      fb.setAttribute('aria-label', (on ? 'Entfolgen: ' : 'Folgen: ') + (name || 'Creator'));
+    };
+    paint();
+    fetch('/api/ph/state?key=' + encodeURIComponent(key))
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (d) { pbFollowState[key] = !!d.sub; if (d.sub_name) name = d.sub_name; paint(); } })
+      .catch(() => {});
+    fb.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      fb.disabled = true;
+      try {
+        const r = await fetch('/api/ph/act', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, action: 'sub', meta }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Folgen fehlgeschlagen');
+        pbFollowState[key] = !!d.sub;
+        if (d.sub_name) name = d.sub_name;
+        paint();
+        toast(d.sub ? `Du folgst ${name}` : `${name} entfolgt`, d.sub ? 'person_check' : 'person');
+      } catch (err) { toast(err.message, 'error'); }
+      fb.disabled = false;
+    });
+    return fb;
+  }
   function buildRail(p) {
     const rail = el('div', 'rail');
     let vote = p.vote || 'none';
@@ -1998,7 +2090,7 @@
       const sec = up.closest('.post');
       if (sec && (vote === 'up' || vote === 'down')) sendVote(sec, vote);
       const want = vote;
-      if (p.origin === 'redgifs') return; // kein Reddit-Beitrag: nur der Algorithmus lernt
+      if (p.origin === 'redgifs' || p.origin === 'pimpbunny') return; // kein Reddit-Beitrag: nur der Algorithmus lernt
       post('/api/vote', { id: p.id, state: want }).catch((e) => toast('Reddit: ' + e.message + ' (gelernt ist es trotzdem)', 'error'));
     };
     up.addEventListener('click', (e) => { e.stopPropagation(); cast('up'); });
@@ -2006,7 +2098,8 @@
     rail._like = () => { if (vote !== 'up') cast('up'); };
     rail.append(up, down);
 
-    if (p.author && p.author !== '[deleted]' && p.author !== 'unknown') {
+    if (p.origin === 'pimpbunny') rail.appendChild(pbFollowBtn(p));
+    else if (p.author && p.author !== '[deleted]' && p.author !== 'unknown') {
       const isRg = p.origin === 'redgifs';
       const fb = railBtn('follow', 'person_add', isRg ? `@${p.author} folgen` : `u/${p.author} folgen`);
       const paintF = () => {
@@ -2127,8 +2220,8 @@
     // Info: "r/Subreddit · u/Autor" (Link zum Beitrag)
     const info = el('div', 'info');
     const link = el('a', 'glass');
-    const rg = p.origin === 'redgifs';
-    link.append(el('span', 't', rg ? `${p.subreddit} · ${p.author}` : `r/${p.subreddit} · u/${p.author}`), icon('open', 'xs'));
+    const rg = p.origin === 'redgifs' || p.origin === 'pimpbunny';
+    link.append(el('span', 't', rg ? (p.author ? `${p.subreddit} · ${p.author}` : p.subreddit) : `r/${p.subreddit} · u/${p.author}`), icon('open', 'xs'));
     link.href = p.permalink;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
